@@ -1,226 +1,116 @@
-# Helix AI Agent Platform
+# Helix
 
-A production-grade **Multi-Agent AI System** featuring RAG, vector memory, multi-agent workflows, and a React dashboard — all running locally with zero cloud costs.
+A small multi-agent workflow engine. You describe a job as a graph of steps
+(research → code and docs in parallel → review), and Helix runs it: independent
+steps run at the same time, each step gets only the output it depends on, failed
+calls are retried, and a reviewer can send work back for one revision. Every step's
+tokens, cost and latency are recorded and shown in a dashboard.
 
----
+![tests](https://github.com/Aasritha6/Helix-AI/actions/workflows/ci.yml/badge.svg)
 
-## What It Does
+## Agents
 
-This platform orchestrates multiple specialized AI agents that collaborate on complex tasks. A research agent gathers information, a writer agent produces content, a coder agent generates code, and a QA agent reviews everything — all coordinated through a workflow engine with shared memory and a knowledge base.
+| agent      | does                                                          |
+|------------|---------------------------------------------------------------|
+| researcher | searches the knowledge base (FAISS) and answers with sources  |
+| writer     | turns earlier output into markdown                            |
+| coder      | writes a small Python solution with tests                     |
+| reviewer   | lists problems and ends with `VERDICT: PASS` or `REVISE`       |
 
----
+## How a run works (`helix/workflow.py`)
 
-## Architecture
+1. **Validate** the graph: unknown agents, missing dependencies, duplicate ids and
+   cycles are rejected up front. Cycle detection is Kahn's algorithm.
+2. **Schedule**: every step whose dependencies are done goes into a thread pool.
+   LLM calls spend their time waiting on the network, so threads are enough.
+   In the `compare` workflow the two research branches overlap, which is why wall
+   time is lower than the summed LLM time.
+3. **Retry** a failing step with exponential backoff (1 s, 2 s). If it still fails,
+   everything downstream is marked `skipped` and unrelated branches keep going.
+4. **Review gate**: a reviewer step can name the step it `reviews`. On `REVISE`,
+   that step is re-run with the review attached, then reviewed again. Capped at one
+   revision so two agents can't loop.
+
+Built-in workflows (`helix/templates.py`):
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│              React + TypeScript Dashboard                 │
-│        (dark theme, live charts, workflow builder)        │
-├──────────────────────────────────────────────────────────┤
-│                   FastAPI REST API                        │
-├──────────────────────────────────────────────────────────┤
-│             Multi-Agent Workflow Engine                   │
-│  ┌───────────┐  ┌──────────┐  ┌─────────┐  ┌─────────┐ │
-│  │ Research  │→ │  Writer  │→ │  Coder  │→ │   QA    │ │
-│  └───────────┘  └──────────┘  └─────────┘  └─────────┘ │
-├──────────────────────────────────────────────────────────┤
-│   FAISS RAG   │  SQLite Memory  │  Tools  │  Monitoring  │
-└──────────────────────────────────────────────────────────┘
+research_report   research -> draft -> review
+build_feature     research -> {code, docs} -> review
+compare           {research_a, research_b} -> compare -> review
 ```
 
----
+Or post your own graph:
 
-## Tech Stack
+```json
+{"steps": [
+  {"id": "r", "agent": "researcher", "task": "How do I pick a RAG chunk size?"},
+  {"id": "w", "agent": "writer", "task": "One-page guide", "depends_on": ["r"]},
+  {"id": "v", "agent": "reviewer", "task": "Check it", "depends_on": ["r", "w"], "reviews": "w"}
+]}
+```
 
-| Layer | Technology |
-|---|---|
-| Backend | Python, FastAPI, Uvicorn |
-| Frontend | React 18, TypeScript, Tailwind CSS, Vite |
-| Vector Search | FAISS + sentence-transformers |
-| Database | SQLite + SQLAlchemy |
-| LLM Support | Ollama (local), HuggingFace API, mock mode |
-| Monitoring | psutil + custom performance tracker |
-| Charts | Recharts |
-| Animations | Framer Motion |
+## Knowledge base (`helix/rag.py`)
 
----
+Sentence-based chunks (≤600 chars, one sentence of overlap) → `all-MiniLM-L6-v2`
+embeddings → FAISS `IndexFlatIP` on normalised vectors (inner product = cosine).
+Results below a similarity threshold are dropped so the researcher says "not covered"
+instead of answering from unrelated text. The index is saved to disk; re-adding a
+source replaces it. Four notes on RAG, vector DBs, multi-agent design and LLM cost
+are bundled in `data/knowledge/` and indexed on first start.
 
-## Quick Start
-
-### 1. Clone and install Python dependencies
+## Running
 
 ```bash
-git clone https://github.com/your-username/artify-ai-agent-platform.git
-cd artify-ai-agent-platform
 pip install -r requirements.txt
+cp .env.example .env          # add GROQ_API_KEY, or use Ollama, or leave empty for the mock
+
+uvicorn helix.api:app --port 8000
+streamlit run ui/dashboard.py
+
+# or straight from the terminal
+python -m helix compare topic_a=FAISS topic_b=Weaviate
 ```
 
-### 2. Build the frontend
+Providers: **Groq** (`llama-3.3-70b-versatile`, token usage and cost from the API
+response), **Ollama** (local, free) or **mock** (deterministic, used by tests;
+`MOCK_LATENCY_MS=1500` makes it slow enough to watch the parallel branches).
+
+Docker: `docker build -t helix . && docker run -p 8000:8000 -p 8501:8501 --env-file .env helix`
+
+## API
+
+| method | path            |                                              |
+|--------|-----------------|----------------------------------------------|
+| POST   | `/runs`         | start a template or custom graph (returns id) |
+| GET    | `/runs/{id}`    | steps, outputs, sources, tokens, cost, timing |
+| GET    | `/runs`         | recent runs                                   |
+| GET    | `/metrics`      | per-agent success rate, latency, retries      |
+| POST   | `/kb/documents` | index a document                              |
+| GET    | `/kb/search`    | query the knowledge base                      |
+
+Runs and steps are stored in SQLite (`data/helix.db`).
+
+## Tests
 
 ```bash
-cd frontend
-npm install
-npm run build
-cd ..
+pytest -q
 ```
 
-### 3. Start the server
+28 tests, no network: graph validation, that parallel branches actually overlap,
+that a step only sees its own dependencies, retries, skip propagation, the review
+gate and its cap, chunking, search, persistence, and the API end to end. CI runs
+them on every push.
 
-```bash
-python main.py --api
-```
-
-Open `http://localhost:8000` — the dashboard and API are both served from here.
-
----
-
-## LLM Options
-
-The platform runs in **mock mode by default** (no setup needed). To use a real LLM:
-
-**Option 1 — Ollama (free, local)**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull llama3
-ollama serve
-```
-
-**Option 2 — HuggingFace (free API tier)**
-```bash
-# Add to .env
-HUGGINGFACE_API_TOKEN=your_token_here
-```
-
----
-
-## Other Modes
-
-```bash
-# Interactive CLI
-python main.py --interactive
-
-# Full system demo (no setup needed)
-python main.py --demo
-
-# Custom port
-python main.py --api --port 9000
-```
-
----
-
-## API Reference
-
-All endpoints are prefixed with `/api/`.
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/health` | GET | Health check |
-| `/api/stats` | GET | System-wide metrics |
-| `/api/agents/research` | POST | Run research agent |
-| `/api/agents/write` | POST | Run writer agent |
-| `/api/agents/code` | POST | Run coder agent |
-| `/api/agents/qa` | POST | Run QA agent |
-| `/api/workflows/execute` | POST | Run multi-agent workflow |
-| `/api/rag/query` | POST | Query the knowledge base |
-| `/api/rag/ingest` | POST | Add documents to knowledge base |
-| `/api/logs` | GET | View execution logs |
-
-### Example — Research Agent
-
-```bash
-curl -X POST http://localhost:8000/api/agents/research \
-  -H "Content-Type: application/json" \
-  -d '{"task": "Latest trends in AI agents", "llm_provider": "mock"}'
-```
-
-### Example — Multi-Agent Workflow
-
-```bash
-curl -X POST http://localhost:8000/api/workflows/execute \
-  -H "Content-Type: application/json" \
-  -d '{"workflow_type": "research_report", "topic": "AI in Healthcare"}'
-```
-
-Available workflow types: `research_report`, `code_project`, `content_creation`, `full_stack`
-
----
-
-## Python SDK Usage
-
-```python
-# Single agent
-from src.agents import ResearchAgent
-
-agent = ResearchAgent(llm_provider="mock")
-result = agent.execute("Trends in multi-agent systems")
-print(result.content)
-
-# Multi-agent workflow
-from src.workflows import MultiAgentCrew
-
-crew = MultiAgentCrew(llm_provider="mock")
-tasks = crew.create_workflow("research_report", topic="AI in Healthcare")
-result = crew.execute_workflow(tasks)
-print(result.final_output)
-
-# RAG — ingest and query
-from src.rag import RAGSystem
-
-rag = RAGSystem()
-rag.ingest_document("AI is transforming healthcare...", source="medical_journal")
-result = rag.query("How is AI used in healthcare?")
-print(result["answer_context"])
-```
-
----
-
-## Project Structure
+## Layout
 
 ```
-artify-ai-agent-platform/
-├── src/
-│   ├── agents/            # ResearchAgent, WriterAgent, CoderAgent, QAAgent
-│   ├── workflows/         # Multi-agent orchestration engine
-│   ├── rag/               # FAISS-based retrieval-augmented generation
-│   ├── memory/            # Conversation memory + vector semantic memory
-│   ├── tools/             # Web search, calculator, file system, database
-│   ├── prompts/           # Chain-of-Thought and Tree-of-Thought templates
-│   ├── monitoring/        # Latency, token, and cost tracking
-│   ├── api/               # FastAPI app and route definitions
-│   └── config/            # Settings and environment config
-├── frontend/              # React + TypeScript dashboard
-├── tests/                 # Test suite
-├── docs/                  # Architecture, API reference, deployment guide
-├── deploy/                # Dockerfile and docker-compose
-├── data/                  # Sample knowledge base documents
-├── main.py                # Entry point (CLI / API / demo)
-└── requirements.txt
+helix/
+  workflow.py   graph validation + scheduler
+  agents.py     the four agents
+  llm.py        groq / ollama / mock
+  rag.py        chunking, embeddings, FAISS
+  store.py      SQLite run history and metrics
+  templates.py  built-in workflows
+  api.py        FastAPI
+ui/dashboard.py Streamlit
 ```
-
----
-
-## Running Tests
-
-```bash
-pytest tests/ -v
-```
-
----
-
-## Deployment
-
-A `Dockerfile` and `docker-compose.yml` are included in the `deploy/` folder. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full instructions covering local Docker, AWS, GCP, and Azure.
-
----
-
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md) — system design and data flow
-- [API Reference](docs/API_REFERENCE.md) — full endpoint documentation
-- [Deployment](docs/DEPLOYMENT.md) — local, Docker, and cloud setup
-
----
-
-## License
-
-MIT — free for personal and commercial use.

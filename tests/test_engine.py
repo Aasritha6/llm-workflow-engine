@@ -1,0 +1,182 @@
+import threading
+import time
+
+import pytest
+
+from helix.agents import Agent, AgentResult, build_agents, parse_verdict
+from helix.llm import LLM, Completion
+from helix.templates import build_feature, compare, research_report
+from helix.workflow import Engine, Step, WorkflowError, validate
+
+
+def fake_completion(text: str) -> Completion:
+    return Completion(text, "test", "test", 10, 5, 1.0, 0.0001)
+
+
+class SlowAgent(Agent):
+    """Sleeps, then records when it started so tests can check overlap."""
+
+    def __init__(self, delay=0.2):
+        self.delay = delay
+        self.starts: dict[str, float] = {}
+
+    def run(self, task, upstream):
+        self.starts[task] = time.perf_counter()
+        time.sleep(self.delay)
+        return AgentResult(f"out:{task}|in:{','.join(sorted(upstream))}", fake_completion("x"))
+
+
+class FlakyAgent(Agent):
+    def __init__(self, fail_times):
+        self.fail_times = fail_times
+        self.calls = 0
+        self.lock = threading.Lock()
+
+    def run(self, task, upstream):
+        with self.lock:
+            self.calls += 1
+            n = self.calls
+        if n <= self.fail_times:
+            raise TimeoutError("simulated timeout")
+        return AgentResult("ok", fake_completion("ok"))
+
+
+class ScriptedReviewer(Agent):
+    def __init__(self, verdicts):
+        self.verdicts = list(verdicts)
+
+    def run(self, task, upstream):
+        return AgentResult(f"notes\nVERDICT: {self.verdicts.pop(0)}", fake_completion("r"))
+
+
+def engine_with(agents, **kw):
+    kw.setdefault("backoff_s", 0)
+    return Engine(agents, **kw)
+
+
+# -- validation --------------------------------------------------------------
+AGENTS = {"a": None, "reviewer": None}
+
+
+def test_rejects_cycle():
+    steps = [Step("x", "a", "t", ["y"]), Step("y", "a", "t", ["x"])]
+    with pytest.raises(WorkflowError, match="cycle"):
+        validate(steps, AGENTS)
+
+
+def test_rejects_unknown_dependency():
+    with pytest.raises(WorkflowError, match="unknown step"):
+        validate([Step("x", "a", "t", ["nope"])], AGENTS)
+
+
+def test_rejects_unknown_agent():
+    with pytest.raises(WorkflowError, match="unknown agent"):
+        validate([Step("x", "ghost", "t")], AGENTS)
+
+
+def test_rejects_duplicate_ids():
+    with pytest.raises(WorkflowError, match="duplicate"):
+        validate([Step("x", "a", "t"), Step("x", "a", "t")], AGENTS)
+
+
+def test_review_must_depend_on_target():
+    steps = [Step("w", "a", "t"), Step("r", "reviewer", "t", reviews="w")]
+    with pytest.raises(WorkflowError, match="must depend"):
+        validate(steps, AGENTS)
+
+
+def test_topological_order():
+    steps = [Step("c", "a", "t", ["a", "b"]), Step("b", "a", "t", ["a"]), Step("a", "a", "t")]
+    order = validate(steps, AGENTS)
+    assert order.index("a") < order.index("b") < order.index("c")
+
+
+# -- execution ---------------------------------------------------------------
+def test_independent_branches_run_in_parallel():
+    agent = SlowAgent(delay=0.3)
+    engine = engine_with({"a": agent})
+    steps = [Step("root", "a", "root"), Step("left", "a", "left", ["root"]),
+             Step("right", "a", "right", ["root"]), Step("join", "a", "join", ["left", "right"])]
+    run = engine.execute(engine.new_run("t", steps))
+
+    assert run.status == "done"
+    assert abs(agent.starts["left"] - agent.starts["right"]) < 0.1
+    # 3 levels deep, so ~0.9s; serial would be ~1.2s
+    assert run.duration_ms < 1100
+
+
+def test_step_receives_only_its_dependencies_outputs():
+    engine = engine_with({"a": SlowAgent(delay=0)})
+    steps = [Step("x", "a", "x"), Step("y", "a", "y"), Step("z", "a", "z", ["x"])]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["z"].output.endswith("in:x")
+
+
+def test_retries_then_succeeds():
+    agent = FlakyAgent(fail_times=2)
+    engine = engine_with({"a": agent}, max_retries=2)
+    run = engine.execute(engine.new_run("t", [Step("s", "a", "t")]))
+    assert run.steps["s"].status == "done"
+    assert run.steps["s"].attempts == 3
+
+
+def test_failure_skips_downstream_but_not_siblings():
+    agents = {"bad": FlakyAgent(fail_times=99), "a": SlowAgent(delay=0)}
+    engine = engine_with(agents, max_retries=1)
+    steps = [Step("broken", "bad", "t"), Step("after", "a", "t", ["broken"]),
+             Step("after2", "a", "t", ["after"]), Step("sibling", "a", "t")]
+    run = engine.execute(engine.new_run("t", steps))
+
+    assert run.steps["broken"].status == "failed"
+    assert "TimeoutError" in run.steps["broken"].error
+    assert run.steps["after"].status == "skipped"
+    assert run.steps["after2"].status == "skipped"
+    assert run.steps["sibling"].status == "done"
+    assert run.status == "partial"
+
+
+def test_review_gate_revises_once():
+    writer = SlowAgent(delay=0)
+    reviewer = ScriptedReviewer(["REVISE", "PASS"])
+    engine = engine_with({"a": writer, "reviewer": reviewer})
+    steps = [Step("draft", "a", "draft"), Step("review", "reviewer", "check", ["draft"], reviews="draft")]
+    run = engine.execute(engine.new_run("t", steps))
+
+    assert run.steps["draft"].revisions == 1
+    assert run.steps["review"].output.endswith("PASS")
+    assert run.status == "done"
+
+
+def test_review_gate_is_capped():
+    reviewer = ScriptedReviewer(["REVISE"] * 5)
+    engine = engine_with({"a": SlowAgent(delay=0), "reviewer": reviewer}, max_revisions=2)
+    steps = [Step("draft", "a", "d"), Step("review", "reviewer", "c", ["draft"], reviews="draft")]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["draft"].revisions == 2
+
+
+def test_usage_is_summed_across_attempts_and_steps():
+    engine = engine_with({"a": SlowAgent(delay=0)})
+    run = engine.execute(engine.new_run("t", [Step("x", "a", "x"), Step("y", "a", "y", ["x"])]))
+    assert run.totals()["prompt_tokens"] == 20
+    assert run.totals()["completion_tokens"] == 10
+
+
+def test_parse_verdict():
+    assert parse_verdict("blah\nVERDICT: REVISE") == "revise"
+    assert parse_verdict("verdict: pass") == "pass"
+    assert parse_verdict("no verdict line") == "pass"
+
+
+@pytest.mark.parametrize("steps", [research_report("x"), build_feature("x"), compare("a", "b")])
+def test_templates_are_valid(steps):
+    validate(steps, build_agents(LLM("mock"), kb=None))
+
+
+def test_templates_run_end_to_end_with_mock_llm(kb):
+    engine = engine_with(build_agents(LLM("mock"), kb))
+    run = engine.execute(engine.new_run("build_feature", build_feature("a rate limiter")))
+    assert run.status == "done"
+    # the mock reports how much upstream context it got; code and docs both got research
+    assert "Received 0 chars" not in run.steps["code"].output
+    assert run.steps["research"].sources, "researcher should cite the knowledge base"

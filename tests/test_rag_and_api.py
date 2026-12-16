@@ -1,0 +1,101 @@
+import time
+
+from fastapi.testclient import TestClient
+
+from helix.api import create_app
+from helix.llm import LLM
+from helix.rag import KnowledgeBase, chunk_text
+
+
+def test_chunks_respect_size_and_overlap():
+    text = " ".join(f"Sentence number {i} is here." for i in range(60))
+    chunks = chunk_text(text, "doc", max_chars=200)
+    assert len(chunks) > 3
+    assert all(len(c.text) <= 230 for c in chunks)
+    # last sentence of one chunk starts the next
+    assert chunks[1].text.startswith(chunks[0].text.split(". ")[-1].rstrip("."))
+
+
+def test_search_finds_the_right_document(kb):
+    hits = kb.search("FAISS IndexFlatIP cosine similarity normalised")
+    assert hits and hits[0].source in {"retrieval-augmented-generation", "vector-databases"}
+
+
+def test_search_returns_nothing_for_unrelated_query(kb):
+    assert kb.search("recipe for chocolate cake with frosting", min_score=0.3) == []
+
+
+def test_reingesting_a_source_replaces_it(tmp_path):
+    base = KnowledgeBase(tmp_path / "i")
+    base.add("Alpha beta gamma. " * 50, "doc")
+    first = len(base)
+    base.add("Delta epsilon. " * 10, "doc")
+    assert len(base) < first
+    assert set(base.sources()) == {"doc"}
+
+
+def test_index_persists(tmp_path):
+    KnowledgeBase(tmp_path / "i").add("Persistent memory test sentence about kittens.", "cats")
+    reopened = KnowledgeBase(tmp_path / "i")
+    assert reopened.search("kittens")[0].source == "cats"
+
+
+# -- API -----------------------------------------------------------------------
+def client(tmp_path):
+    app = create_app(llm=LLM("mock"), data_dir=tmp_path, engine_kwargs={"backoff_s": 0})
+    return TestClient(app)
+
+
+def wait_for(c, run_id, timeout=10):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        run = c.get(f"/runs/{run_id}").json()
+        if run["status"] != "running":
+            return run
+        time.sleep(0.05)
+    raise AssertionError("run did not finish")
+
+
+def test_template_run_via_api(tmp_path):
+    c = client(tmp_path)
+    run_id = c.post("/runs", json={"template": "compare", "params": {"topic_a": "FAISS", "topic_b": "Weaviate"}}).json()["run_id"]
+    run = wait_for(c, run_id)
+    assert run["status"] == "done"
+    assert {s["step_id"] for s in run["steps"]} == {"research_a", "research_b", "compare", "review"}
+    assert run["totals"]["prompt_tokens"] > 0
+
+    metrics = {m["agent"]: m for m in c.get("/metrics").json()}
+    assert metrics["researcher"]["succeeded"] == 2
+
+
+def test_custom_dag_via_api(tmp_path):
+    c = client(tmp_path)
+    steps = [
+        {"id": "r", "agent": "researcher", "task": "RAG chunk size"},
+        {"id": "w", "agent": "writer", "task": "summarise", "depends_on": ["r"]},
+    ]
+    run = wait_for(c, c.post("/runs", json={"steps": steps}).json()["run_id"])
+    assert run["status"] == "done"
+    assert run["workflow"] == "custom"
+
+
+def test_invalid_dag_is_rejected(tmp_path):
+    c = client(tmp_path)
+    steps = [{"id": "a", "agent": "writer", "task": "x", "depends_on": ["b"]},
+             {"id": "b", "agent": "writer", "task": "x", "depends_on": ["a"]}]
+    resp = c.post("/runs", json={"steps": steps})
+    assert resp.status_code == 422
+    assert "cycle" in resp.json()["detail"]
+
+
+def test_missing_template_params(tmp_path):
+    resp = client(tmp_path).post("/runs", json={"template": "research_report"})
+    assert resp.status_code == 422
+
+
+def test_knowledge_base_endpoints(tmp_path):
+    c = client(tmp_path)
+    assert c.post("/kb/documents", json={"source": "notes", "text": "Helix retries failed steps with exponential backoff."}).json()["chunks"] == 1
+    assert c.get("/kb/search", params={"q": "exponential backoff retries"}).json()[0]["source"] in {"notes", "multi-agent-systems"}
+    assert "notes" in c.get("/kb/sources").json()
+    assert c.get("/health").json()["provider"] == "mock"

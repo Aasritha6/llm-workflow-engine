@@ -1,0 +1,128 @@
+"""LLM providers behind one function.
+
+    complete(system, prompt) -> Completion(text, prompt_tokens, completion_tokens, latency_ms, cost_usd)
+
+Providers:
+  groq    OpenAI-compatible API, needs GROQ_API_KEY
+  ollama  local model server, free
+  mock    deterministic echo, used by tests and when nothing is configured
+"""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass
+
+import requests
+
+# USD per 1M tokens (input, output). Ollama and mock are free.
+PRICES = {
+    "llama-3.3-70b-versatile": (0.59, 0.79),
+    "llama-3.1-8b-instant": (0.05, 0.08),
+}
+
+
+@dataclass
+class Completion:
+    text: str
+    provider: str
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+    latency_ms: float
+    cost_usd: float = 0.0
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def _estimate_tokens(text: str) -> int:
+    # ~4 characters per token for English; only used when the API doesn't report usage.
+    return max(1, len(text) // 4)
+
+
+class LLM:
+    def __init__(self, provider: str | None = None, model: str | None = None, timeout: int = 120):
+        self.provider = provider or os.getenv("LLM_PROVIDER") or ("groq" if os.getenv("GROQ_API_KEY") else "mock")
+        self.timeout = timeout
+        defaults = {"groq": "llama-3.3-70b-versatile", "ollama": "llama3.1", "mock": "mock"}
+        if self.provider not in defaults:
+            raise ValueError(f"Unknown provider {self.provider!r}, expected one of {list(defaults)}")
+        self.model = model or os.getenv("LLM_MODEL") or defaults[self.provider]
+
+    def complete(self, system: str, prompt: str, temperature: float = 0.3, max_tokens: int = 1200) -> Completion:
+        start = time.perf_counter()
+        if self.provider == "groq":
+            text, p_tok, c_tok = self._groq(system, prompt, temperature, max_tokens)
+        elif self.provider == "ollama":
+            text, p_tok, c_tok = self._ollama(system, prompt, temperature, max_tokens)
+        else:
+            text, p_tok, c_tok = self._mock(system, prompt)
+        in_price, out_price = PRICES.get(self.model, (0.0, 0.0))
+        return Completion(
+            text=text.strip(),
+            provider=self.provider,
+            model=self.model,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            latency_ms=(time.perf_counter() - start) * 1000,
+            cost_usd=(p_tok * in_price + c_tok * out_price) / 1_000_000,
+        )
+
+    def _groq(self, system, prompt, temperature, max_tokens):
+        key = os.getenv("GROQ_API_KEY")
+        if not key:
+            raise LLMError("GROQ_API_KEY is not set")
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}"},
+            json={
+                "model": self.model,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            },
+            timeout=self.timeout,
+        )
+        if resp.status_code != 200:
+            raise LLMError(f"Groq {resp.status_code}: {resp.text[:200]}")
+        data = resp.json()
+        usage = data.get("usage", {})
+        text = data["choices"][0]["message"]["content"]
+        return text, usage.get("prompt_tokens", _estimate_tokens(prompt)), usage.get("completion_tokens", _estimate_tokens(text))
+
+    def _ollama(self, system, prompt, temperature, max_tokens):
+        base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        try:
+            resp = requests.post(
+                f"{base}/api/chat",
+                json={
+                    "model": self.model,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                    "stream": False,
+                    "options": {"temperature": temperature, "num_predict": max_tokens},
+                },
+                timeout=self.timeout,
+            )
+        except requests.ConnectionError as exc:
+            raise LLMError(f"Ollama not reachable at {base}") from exc
+        if resp.status_code != 200:
+            raise LLMError(f"Ollama {resp.status_code}: {resp.text[:200]}")
+        data = resp.json()
+        text = data["message"]["content"]
+        return text, data.get("prompt_eval_count", _estimate_tokens(prompt)), data.get("eval_count", _estimate_tokens(text))
+
+    def _mock(self, system, prompt):
+        # Short, deterministic and obviously fake, but it echoes the task and how much
+        # upstream context arrived, so tests can check that context really flows between agents.
+        delay_ms = float(os.getenv("MOCK_LATENCY_MS", "0"))  # handy for demoing parallelism
+        if delay_ms:
+            time.sleep(delay_ms / 1000)
+        role = system.split(".")[0]
+        task = prompt.split("\n", 1)[0][:120]
+        context_chars = len(prompt.split("## Input from earlier steps", 1)[1]) if "## Input from earlier steps" in prompt else 0
+        text = f"[mock] {role}\nTask: {task}\nReceived {context_chars} chars of upstream context."
+        if "reviewer" in system.lower():
+            text += "\nVERDICT: PASS"
+        return text, _estimate_tokens(system + prompt), _estimate_tokens(text)
