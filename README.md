@@ -1,35 +1,86 @@
 # Helix
 
-A small multi-agent workflow engine. You describe a job as a graph of steps
-(research → code and docs in parallel → review), and Helix runs it: independent
-steps run at the same time, each step gets only the output it depends on, failed
-calls are retried, and a reviewer can send work back for one revision. Every step's
-tokens, cost and latency are recorded and shown in a dashboard.
+A small Python engine that runs LLM steps as a dependency graph, with parallel branches, retries and a review step that can send work back.
 
 ![tests](https://github.com/Aasritha6/Helix-AI/actions/workflows/ci.yml/badge.svg)
 
-## Agents
+![Dashboard after a compare run with the mock model](docs/dashboard.png)
 
-| agent      | does                                                          |
-|------------|---------------------------------------------------------------|
-| researcher | searches the knowledge base (FAISS) and answers with sources  |
-| writer     | turns earlier output into markdown                            |
-| coder      | writes a small Python solution with tests                     |
-| reviewer   | lists problems and ends with `VERDICT: PASS` or `REVISE`       |
+*The `compare` workflow with the mock model, which waits 1.5 s per call and returns placeholder text.*
 
-## How a run works (`helix/workflow.py`)
+## What it does
 
-1. **Validate** the graph: unknown agents, missing dependencies, duplicate ids and
-   cycles are rejected up front. Cycle detection is Kahn's algorithm.
-2. **Schedule**: every step whose dependencies are done goes into a thread pool.
-   LLM calls spend their time waiting on the network, so threads are enough.
-   In the `compare` workflow the two research branches overlap, which is why wall
-   time is lower than the summed LLM time.
-3. **Retry** a failing step with exponential backoff (1 s, 2 s). If it still fails,
-   everything downstream is marked `skipped` and unrelated branches keep going.
-4. **Review gate**: a reviewer step can name the step it `reviews`. On `REVISE`,
-   that step is re-run with the review attached, then reviewed again. Capped at one
-   revision so two agents can't loop.
+You describe a job as steps that depend on each other, for example research, then code
+and docs, then review. Helix runs independent steps at the same time and gives each step
+only the output of the steps it depends on. It records tokens, cost and time per step in
+SQLite and shows them in a Streamlit dashboard.
+
+There are four kinds of step. Each is a system prompt; all of them use the same model.
+
+| agent      | does                                                                    |
+|------------|-------------------------------------------------------------------------|
+| researcher | searches the knowledge base and answers from the passages it finds (RAG) |
+| writer     | turns earlier output into markdown                                      |
+| coder      | writes a small Python solution with tests (the code is not executed)    |
+| reviewer   | lists problems and ends with `VERDICT: PASS` or `VERDICT: REVISE`       |
+
+## Run it
+
+In a Python 3.12 virtual environment:
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+python -m helix compare topic_a=FAISS topic_b=Weaviate
+```
+
+This works without an API key: it uses the mock model, so the output is placeholder text.
+The first run downloads the MiniLM embedding model. The install pulls in PyTorch, which
+takes several GB on Linux.
+
+For real output, edit `.env`: add a `GROQ_API_KEY`, or set `LLM_PROVIDER=ollama` to use a
+local Ollama server.
+
+For the API and dashboard, use two terminals:
+
+```bash
+uvicorn helix.api:app --port 8000
+streamlit run ui/dashboard.py
+```
+
+Two settings help when trying the mock model: `MOCK_LATENCY_MS=1500` slows it down enough
+to watch the parallel steps, and `MOCK_VERDICT=REVISE` shows the revision path.
+
+## Results
+
+| what                                                      | result |
+|-----------------------------------------------------------|--------|
+| `compare`: time from start to finish, two branches in parallel | 4.8 s (4.7 to 4.9) |
+| `compare`: the same four LLM calls added up               | 6.0 s  |
+| review gate on or off, with a real model                  | not measured yet |
+
+The first time is the median and range of 10 runs on one machine (WSL2), with the mock model fixed at 1.5 s per call. They
+measure the scheduler, not a real model.
+
+`python scripts/compare_review_gate.py` measures the review gate. It scores each report
+before and after review and writes the scores, tokens, cost and time to `results/`. So far
+it has only been run with the mock model, to check that it works. Mock scores say nothing
+about quality, so none are shown here.
+
+## How it works
+
+**Scheduler (`helix/workflow.py`)**
+
+1. **Validate.** Unknown agents, missing dependencies, duplicate ids and cycles are
+   rejected before anything runs. The cycle check is Kahn's algorithm.
+2. **Schedule.** Every step whose dependencies are done goes into a thread pool. LLM calls
+   spend their time waiting on the network, so threads are enough.
+3. **Retry.** A failing step is tried again after 1 s and 2 s. If it still fails, the steps
+   that depend on it are marked `skipped` and unrelated branches keep going.
+4. **Review gate.** A reviewer step can name the step it `reviews`. On `REVISE`, that step
+   runs again with its previous draft and the review, and is then reviewed again. Other
+   steps that use the draft wait until the review ends. There is one revision at most. If
+   the second verdict is still `REVISE`, the run ends as `needs_review`, not `done`.
 
 Built-in workflows (`helix/templates.py`):
 
@@ -39,7 +90,7 @@ build_feature     research -> {code, docs} -> review
 compare           {research_a, research_b} -> compare -> review
 ```
 
-Or post your own graph:
+You can also post your own graph to `/runs`:
 
 ```json
 {"steps": [
@@ -49,68 +100,39 @@ Or post your own graph:
 ]}
 ```
 
-## Knowledge base (`helix/rag.py`)
+**Knowledge base (`helix/rag.py`)**
 
-Sentence-based chunks (≤600 chars, one sentence of overlap) → `all-MiniLM-L6-v2`
-embeddings → FAISS `IndexFlatIP` on normalised vectors (inner product = cosine).
-Results below a similarity threshold are dropped so the researcher says "not covered"
-instead of answering from unrelated text. The index is saved to disk; re-adding a
-source replaces it. Four notes on RAG, vector DBs, multi-agent design and LLM cost
-are bundled in `data/knowledge/` and indexed on first start.
+Text is split into chunks of about 600 characters with one sentence of overlap, embedded
+with `all-MiniLM-L6-v2` and stored in a FAISS `IndexFlatIP`. The vectors are normalised, so
+the inner product is the cosine similarity. Matches scoring below 0.2 are dropped, and the
+researcher is told when nothing was found. The index is saved to disk, and adding a source
+again replaces the old version. Four short notes in `data/knowledge/` are indexed on first
+start.
 
-## Running
+**API (`helix/api.py`)**
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env          # add GROQ_API_KEY, or use Ollama, or leave empty for the mock
-
-uvicorn helix.api:app --port 8000
-streamlit run ui/dashboard.py
-
-# or straight from the terminal
-python -m helix compare topic_a=FAISS topic_b=Weaviate
-```
-
-Providers: **Groq** (`llama-3.3-70b-versatile`, token usage and cost from the API
-response), **Ollama** (local, free) or **mock** (deterministic, used by tests;
-`MOCK_LATENCY_MS=1500` makes it slow enough to watch the parallel branches).
-
-Docker: `docker build -t helix . && docker run -p 8000:8000 -p 8501:8501 --env-file .env helix`
-
-## API
-
-| method | path            |                                              |
-|--------|-----------------|----------------------------------------------|
+| method | path            |                                               |
+|--------|-----------------|-----------------------------------------------|
 | POST   | `/runs`         | start a template or custom graph (returns id) |
 | GET    | `/runs/{id}`    | steps, outputs, sources, tokens, cost, timing |
 | GET    | `/runs`         | recent runs                                   |
-| GET    | `/metrics`      | per-agent success rate, latency, retries      |
+| GET    | `/metrics`      | per-agent success rate, latency, tokens       |
 | POST   | `/kb/documents` | index a document                              |
 | GET    | `/kb/search`    | query the knowledge base                      |
 
-Runs and steps are stored in SQLite (`data/helix.db`).
+**Tests**
 
-## Tests
+`pytest -q` runs 54 tests with the mock model and no API key. GitHub Actions runs them on
+every push.
 
-```bash
-pytest -q
-```
+## Known limits
 
-28 tests, no network: graph validation, that parallel branches actually overlap,
-that a step only sees its own dependencies, retries, skip propagation, the review
-gate and its cap, chunking, search, persistence, and the API end to end. CI runs
-them on every push.
-
-## Layout
-
-```
-helix/
-  workflow.py   graph validation + scheduler
-  agents.py     the four agents
-  llm.py        groq / ollama / mock
-  rag.py        chunking, embeddings, FAISS
-  store.py      SQLite run history and metrics
-  templates.py  built-in workflows
-  api.py        FastAPI
-ui/dashboard.py Streamlit
-```
+- The order of steps is fixed by the graph. No agent plans the work or picks the next step;
+  the only decision a model makes is the reviewer's verdict.
+- A review with no verdict line counts as a pass.
+- A step can have only one reviewer, and a step can't sit between a draft and its review.
+  Both are rejected when the run is submitted.
+- Runs live in the API process. If it stops in the middle of a run, that run stays
+  `running` in the history and is not resumed.
+- The API has no login or rate limit, so run it locally only.
+- Cost uses a small price table in `helix/llm.py`. Models that aren't in it count as $0.
