@@ -49,6 +49,17 @@ class ScriptedReviewer(Agent):
         return AgentResult(f"notes\nVERDICT: {self.verdicts.pop(0)}", fake_completion("r"))
 
 
+class RecordingAgent(Agent):
+    """Returns v1, v2, ... and keeps the input of every call."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict]] = []
+
+    def run(self, task, upstream):
+        self.calls.append((task, dict(upstream)))
+        return AgentResult(f"{task} v{len(self.calls)}", fake_completion("x"))
+
+
 def engine_with(agents, **kw):
     kw.setdefault("backoff_s", 0)
     return Engine(agents, **kw)
@@ -153,6 +164,75 @@ def test_review_gate_is_capped():
     steps = [Step("draft", "a", "d"), Step("review", "reviewer", "c", ["draft"], reviews="draft")]
     run = engine.execute(engine.new_run("t", steps))
     assert run.steps["draft"].revisions == 2
+
+
+def test_second_revise_ends_as_needs_review():
+    agents = {"a": RecordingAgent(), "reviewer": ScriptedReviewer(["REVISE", "REVISE"])}
+    engine = engine_with(agents)
+    steps = [Step("draft", "a", "d"), Step("review", "reviewer", "c", ["draft"], reviews="draft")]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["review"].status == "needs_review"
+    assert run.steps["draft"].status == "done"
+    assert run.status == "needs_review"
+
+
+def test_steps_after_a_needs_review_step_still_run():
+    agents = {"a": RecordingAgent(), "reviewer": ScriptedReviewer(["REVISE", "REVISE"])}
+    engine = engine_with(agents)
+    steps = [Step("draft", "a", "d"), Step("review", "reviewer", "c", ["draft"], reviews="draft"),
+             Step("after", "a", "after", ["review"])]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["after"].status == "done"
+    assert run.status == "needs_review"
+
+
+def test_reviser_sees_its_previous_draft_and_the_review():
+    writer = RecordingAgent()
+    engine = engine_with({"a": writer, "reviewer": ScriptedReviewer(["REVISE", "PASS"])})
+    steps = [Step("draft", "a", "write it"), Step("review", "reviewer", "c", ["draft"], reviews="draft")]
+    engine.execute(engine.new_run("t", steps))
+
+    task, upstream = writer.calls[1]
+    assert task == "write it"  # unchanged, so a researcher still searches for the original question
+    assert "write it v1" in upstream.values()
+    assert any("VERDICT: REVISE" in text for text in upstream.values())
+
+
+def test_steps_using_a_draft_wait_for_its_review():
+    writer, publisher = RecordingAgent(), RecordingAgent()
+    agents = {"a": writer, "p": publisher, "reviewer": ScriptedReviewer(["REVISE", "PASS"])}
+    engine = engine_with(agents)
+    steps = [Step("draft", "a", "draft"), Step("review", "reviewer", "c", ["draft"], reviews="draft"),
+             Step("publish", "p", "publish", ["draft"])]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["draft"].output == "draft v2"
+    assert publisher.calls == [("publish", {"draft": "draft v2"})]
+
+
+def test_waiting_step_still_runs_if_the_review_itself_fails():
+    agents = {"a": RecordingAgent(), "reviewer": FlakyAgent(fail_times=99)}
+    engine = engine_with(agents, max_retries=0)
+    steps = [Step("draft", "a", "draft"), Step("review", "reviewer", "c", ["draft"], reviews="draft"),
+             Step("publish", "a", "publish", ["draft"])]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["review"].status == "failed"
+    assert run.steps["publish"].status == "done"
+    assert run.status == "partial"
+
+
+def test_rejects_a_step_between_a_draft_and_its_review():
+    # summary would have to wait for the review, and the review for summary
+    steps = [Step("draft", "a", "t"), Step("summary", "a", "t", ["draft"]),
+             Step("review", "reviewer", "t", ["draft", "summary"], reviews="draft")]
+    with pytest.raises(WorkflowError, match="waits for that review"):
+        validate(steps, AGENTS)
+
+
+def test_rejects_two_reviewers_for_one_step():
+    steps = [Step("draft", "a", "t"), Step("r1", "reviewer", "t", ["draft"], reviews="draft"),
+             Step("r2", "reviewer", "t", ["draft"], reviews="draft")]
+    with pytest.raises(WorkflowError, match="more than one"):
+        validate(steps, AGENTS)
 
 
 def test_usage_is_summed_across_attempts_and_steps():

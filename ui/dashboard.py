@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 
 load_dotenv(".env")
 API = os.getenv("HELIX_API", "http://localhost:8000")
-STATUS_COLOR = {"pending": "#f1f5f9", "running": "#fef08a", "done": "#dcfce7", "failed": "#fecaca", "skipped": "#e2e8f0"}
+STATUS_COLOR = {"pending": "#f1f5f9", "running": "#fef08a", "done": "#dcfce7", "needs_review": "#fed7aa", "failed": "#fecaca", "skipped": "#e2e8f0"}
 
 st.set_page_config(page_title="Helix", layout="wide")
 st.markdown(
@@ -64,6 +64,9 @@ def show_run(run: dict) -> None:
     cols[2].metric("Summed LLM time", f"{t.get('llm_ms', 0) / 1000:.1f} s")
     cols[3].metric("Tokens", f"{t.get('prompt_tokens', 0) + t.get('completion_tokens', 0):,}")
     cols[4].metric("Cost", f"${t.get('cost_usd', 0):.4f}")
+
+    if run["status"] == "needs_review":
+        st.warning("The reviewer still asked for changes after the last revision. Read the review before using this output.")
 
     st.graphviz_chart(dag_dot(run["steps"]), use_container_width=False)
 
@@ -167,7 +170,7 @@ elif page == "Agents":
         df["success rate"] = (df["succeeded"] / df["steps"]).round(2)
         df["avg s"] = (df["avg_ms"] / 1000).round(2)
         st.dataframe(
-            df[["agent", "steps", "success rate", "avg s", "tokens", "cost_usd", "retries", "revisions"]],
+            df[["agent", "steps", "success rate", "avg s", "tokens", "cost_usd", "retries", "revisions", "needs_review"]],
             hide_index=True, use_container_width=True,
         )
         left, right = st.columns(2)

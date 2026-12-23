@@ -124,5 +124,5 @@ class LLM:
         context_chars = len(prompt.split("## Input from earlier steps", 1)[1]) if "## Input from earlier steps" in prompt else 0
         text = f"[mock] {role}\nTask: {task}\nReceived {context_chars} chars of upstream context."
         if "reviewer" in system.lower():
-            text += "\nVERDICT: PASS"
+            text += f"\nVERDICT: {os.getenv('MOCK_VERDICT', 'PASS')}"  # REVISE shows the revision path
         return text, _estimate_tokens(system + prompt), _estimate_tokens(text)

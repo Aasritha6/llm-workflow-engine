@@ -36,8 +36,8 @@ def main(argv: list[str]) -> int:
             kb.add(path.read_text(), source=path.stem)
 
     def show(run, sr):
-        if sr.status in ("done", "failed", "skipped"):
-            print(f"  {sr.step.id:<12} {sr.status:<8} {sr.duration_ms:>7.0f} ms  "
+        if sr.status in ("done", "needs_review", "failed", "skipped"):
+            print(f"  {sr.step.id:<12} {sr.status:<12} {sr.duration_ms:>7.0f} ms  "
                   f"{sr.prompt_tokens + sr.completion_tokens:>6} tok  attempts={sr.attempts}")
 
     engine = Engine(build_agents(llm, kb), on_update=show)

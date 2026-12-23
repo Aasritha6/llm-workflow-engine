@@ -98,7 +98,8 @@ class Store:
                 """
                 SELECT agent,
                        COUNT(*) AS steps,
-                       SUM(status = 'done') AS succeeded,
+                       SUM(status IN ('done', 'needs_review')) AS succeeded,
+                       SUM(status = 'needs_review') AS needs_review,
                        SUM(status = 'failed') AS failed,
                        AVG((finished_at - started_at) * 1000) AS avg_ms,
                        SUM(prompt_tokens + completion_tokens) AS tokens,

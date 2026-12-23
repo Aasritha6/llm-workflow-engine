@@ -9,7 +9,9 @@
 - Retries: a failing step is retried with exponential backoff. If it still fails,
   everything downstream of it is marked skipped and the rest of the DAG carries on.
 - Review gate: a reviewer step can name a step it `reviews`. On 'VERDICT: REVISE'
-  that step is re-run once with the review attached, then reviewed again.
+  that step is re-run once with its previous draft and the review attached, then
+  reviewed again. If the last verdict is still REVISE the run ends as needs_review.
+  Other steps that use the reviewed step wait until its review has finished.
 """
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ class Step:
 @dataclass
 class StepRun:
     step: Step
-    status: str = "pending"  # pending | running | done | failed | skipped
+    status: str = "pending"  # pending | running | done | needs_review | failed | skipped
     output: str = ""
     error: str = ""
     attempts: int = 0
@@ -67,7 +69,7 @@ class Run:
     id: str
     workflow: str
     steps: dict[str, StepRun]
-    status: str = "running"  # running | done | partial | failed
+    status: str = "running"  # running | done | needs_review | partial | failed
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
 
@@ -91,6 +93,17 @@ class WorkflowError(ValueError):
     pass
 
 
+def find_waits(steps: list[Step]) -> dict[str, set[str]]:
+    """Which steps each step waits for: its dependencies, plus the reviewer of any
+    dependency, so that nothing uses a draft that may still be revised."""
+    reviewer_of = {s.reviews: s.id for s in steps if s.reviews}
+    waits = {}
+    for s in steps:
+        reviewers = {reviewer_of[d] for d in s.depends_on if d in reviewer_of}
+        waits[s.id] = set(s.depends_on) | (reviewers - {s.id})
+    return waits
+
+
 def validate(steps: list[Step], agents: dict[str, Agent]) -> list[str]:
     """Returns a valid execution order, or raises WorkflowError."""
     ids = [s.id for s in steps]
@@ -111,10 +124,15 @@ def validate(steps: list[Step], agents: dict[str, Agent]) -> list[str]:
             if s.reviews not in s.depends_on:
                 raise WorkflowError(f"step {s.id!r} must depend on the step it reviews")
 
-    indegree = {s.id: len(s.depends_on) for s in steps}
+    reviewed = [s.reviews for s in steps if s.reviews]
+    if len(reviewed) != len(set(reviewed)):
+        raise WorkflowError("a step can't have more than one reviewer")
+
+    waits = find_waits(steps)
+    indegree = {s.id: len(waits[s.id]) for s in steps}
     children: dict[str, list[str]] = {s.id: [] for s in steps}
     for s in steps:
-        for d in s.depends_on:
+        for d in waits[s.id]:
             children[d].append(s.id)
     queue = deque(i for i, n in indegree.items() if n == 0)
     order = []
@@ -127,7 +145,9 @@ def validate(steps: list[Step], agents: dict[str, Agent]) -> list[str]:
                 queue.append(child)
     if len(order) != len(steps):
         stuck = sorted(set(ids) - set(order))
-        raise WorkflowError(f"cycle detected among steps: {stuck}")
+        raise WorkflowError(
+            f"cycle detected among steps: {stuck} (a step that uses a reviewed step also waits for that review)"
+        )
     return order
 
 
@@ -155,6 +175,8 @@ class Engine:
     def execute(self, run: Run) -> Run:
         pending = set(run.steps)
         running: dict[Future, str] = {}
+        waits = find_waits([sr.step for sr in run.steps.values()])
+        finished = ("done", "needs_review", "failed", "skipped")
 
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             while pending or running:
@@ -166,7 +188,7 @@ class Engine:
                         sr.error = "an upstream step failed"
                         pending.discard(step_id)
                         self.on_update(run, sr)
-                    elif all(s == "done" for s in dep_status):
+                    elif all(run.steps[w].status in finished for w in waits[step_id]):
                         sr.status = "running"
                         sr.started_at = time.time()
                         pending.discard(step_id)
@@ -180,20 +202,24 @@ class Engine:
                     fut.result()  # _run_step never raises; this surfaces programming errors
 
         statuses = {s.status for s in run.steps.values()}
-        run.status = "done" if statuses == {"done"} else ("failed" if "done" not in statuses else "partial")
+        if statuses == {"done"}:
+            run.status = "done"
+        elif statuses == {"done", "needs_review"}:
+            run.status = "needs_review"
+        else:
+            run.status = "partial" if "done" in statuses else "failed"
         run.finished_at = time.time()
         return run
 
     # -- one step ------------------------------------------------------------
     def _run_step(self, run: Run, sr: StepRun) -> None:
         try:
-            result = self._call_with_retry(run, sr, sr.step.task)
+            result = self._call_with_retry(run, sr)
             sr.output = result.text
             sr.sources = [{"source": h.source, "score": round(h.score, 3)} for h in result.sources]
 
-            if sr.step.reviews:
-                self._review_loop(run, sr, result)
-            sr.status = "done"
+            approved = self._review_loop(run, sr, result) if sr.step.reviews else True
+            sr.status = "done" if approved else "needs_review"
         except Exception as exc:  # noqa: BLE001 - a failed step must not crash the run
             sr.status = "failed"
             sr.error = f"{type(exc).__name__}: {exc}"
@@ -201,14 +227,15 @@ class Engine:
             sr.finished_at = time.time()
             self.on_update(run, sr)
 
-    def _call_with_retry(self, run: Run, sr: StepRun, task: str) -> AgentResult:
+    def _call_with_retry(self, run: Run, sr: StepRun, feedback: dict[str, str] | None = None) -> AgentResult:
         agent = self.agents[sr.step.agent]
         upstream = {d: run.steps[d].output for d in sr.step.depends_on}
+        upstream.update(feedback or {})
         last_exc: Exception | None = None
         for attempt in range(self.max_retries + 1):
             sr.attempts += 1
             try:
-                result = agent.run(task, upstream)
+                result = agent.run(sr.step.task, upstream)
                 sr.add_usage(result)
                 return result
             except Exception as exc:  # noqa: BLE001
@@ -217,17 +244,19 @@ class Engine:
                     time.sleep(self.backoff_s * (2**attempt))
         raise last_exc  # type: ignore[misc]
 
-    def _review_loop(self, run: Run, review: StepRun, result: AgentResult) -> None:
+    def _review_loop(self, run: Run, review: StepRun, result: AgentResult) -> bool:
+        """Returns True if the last verdict is a pass."""
         target = run.steps[review.step.reviews]
         while parse_verdict(result.text) == "revise" and review.revisions < self.max_revisions:
             review.revisions += 1
             target.revisions += 1
-            revised = self._call_with_retry(
-                run,
-                target,
-                f"{target.step.task}\n\nA reviewer asked for changes. Fix these problems:\n{result.text}",
-            )
+            feedback = {
+                "your previous draft": target.output,
+                "review of that draft": f"Rewrite the draft to fix these problems:\n{result.text}",
+            }
+            revised = self._call_with_retry(run, target, feedback)
             target.output = revised.text
             self.on_update(run, target)
-            result = self._call_with_retry(run, review, review.step.task)
+            result = self._call_with_retry(run, review)
             review.output = result.text
+        return parse_verdict(result.text) == "pass"

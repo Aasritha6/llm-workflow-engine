@@ -103,6 +103,19 @@ def test_custom_dag_via_api(tmp_path):
     assert run["workflow"] == "custom"
 
 
+def test_needs_review_reaches_api_and_metrics(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOCK_VERDICT", "REVISE")
+    c = client(tmp_path)
+    run = wait_for(c, c.post("/runs", json={"template": "research_report", "params": {"topic": "FAISS"}}).json()["run_id"])
+    assert run["status"] == "needs_review"
+    assert {s["step_id"]: s["status"] for s in run["steps"]}["review"] == "needs_review"
+    assert c.get("/runs").json()[0]["status"] == "needs_review"
+
+    reviewer = {m["agent"]: m for m in c.get("/metrics").json()}["reviewer"]
+    assert reviewer["succeeded"] == 1  # the call worked; it is the draft that has open problems
+    assert reviewer["needs_review"] == 1
+
+
 def test_invalid_dag_is_rejected(tmp_path):
     c = client(tmp_path)
     steps = [{"id": "a", "agent": "writer", "task": "x", "depends_on": ["b"]},
