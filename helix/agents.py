@@ -89,10 +89,11 @@ VERDICT_RE = re.compile(r"VERDICT:\s*(PASS|REVISE)", re.I)
 
 
 def parse_verdict(text: str) -> str:
-    """Returns 'pass' or 'revise'. A review without a verdict line counts as pass,
-    so a model that ignores the format can't block a run forever."""
-    match = VERDICT_RE.search(text)
-    return match.group(1).lower() if match else "pass"
+    """Returns 'pass' or 'revise'. Models often bold the verdict or mention one while
+    thinking aloud, so markdown is removed and the last verdict counts. A review
+    without a verdict counts as pass."""
+    verdicts = VERDICT_RE.findall(re.sub(r"[*_`]", "", text))
+    return verdicts[-1].lower() if verdicts else "pass"
 
 
 def build_agents(llm: LLM, kb: KnowledgeBase | None) -> dict[str, Agent]:

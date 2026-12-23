@@ -168,6 +168,18 @@ def test_parse_verdict():
     assert parse_verdict("no verdict line") == "pass"
 
 
+@pytest.mark.parametrize("text, verdict", [
+    ("**VERDICT:** REVISE", "revise"),
+    ("VERDICT: **REVISE**", "revise"),
+    ("**VERDICT: REVISE**", "revise"),
+    ("## Verdict: `REVISE`", "revise"),
+    ("I first thought VERDICT: PASS\nbut the numbers are wrong.\nVERDICT: REVISE", "revise"),
+    ("VERDICT: REVISE would be too harsh.\n**VERDICT:** PASS", "pass"),
+])
+def test_parse_verdict_with_markdown_and_repeats(text, verdict):
+    assert parse_verdict(text) == verdict
+
+
 @pytest.mark.parametrize("steps", [research_report("x"), build_feature("x"), compare("a", "b")])
 def test_templates_are_valid(steps):
     validate(steps, build_agents(LLM("mock"), kb=None))
