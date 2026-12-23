@@ -59,8 +59,8 @@ to watch the parallel steps, and `MOCK_VERDICT=REVISE` shows the revision path.
 | `compare`: the same four LLM calls added up               | 6.0 s  |
 | review gate on or off, with a real model                  | not measured yet |
 
-The first time is the median and range of 10 runs on one machine (WSL2), with the mock model fixed at 1.5 s per call. They
-measure the scheduler, not a real model.
+The first time is the median and range of 10 runs on one machine (WSL2), with the mock
+model fixed at 1.5 s per call. Both times measure the scheduler, not a real model.
 
 `python scripts/compare_review_gate.py` measures the review gate. It scores each report
 before and after review and writes the scores, tokens, cost and time to `results/`. So far
