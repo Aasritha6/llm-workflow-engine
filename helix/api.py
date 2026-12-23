@@ -14,6 +14,7 @@ import os
 import threading
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,7 @@ from helix.store import Store
 from helix.templates import TEMPLATES
 from helix.workflow import Engine, Step, WorkflowError
 
+load_dotenv(".env")  # must run before any setting below is read; real environment variables win
 DATA_DIR = Path(os.getenv("HELIX_DATA", "data"))
 
 

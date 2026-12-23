@@ -8,6 +8,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from helix.agents import build_agents
 from helix.llm import LLM
 from helix.rag import KnowledgeBase
@@ -26,6 +28,7 @@ def main(argv: list[str]) -> int:
         print(f"missing params: {missing}")
         return 2
 
+    load_dotenv(".env")
     llm = LLM()
     kb = KnowledgeBase()
     if len(kb) == 0:

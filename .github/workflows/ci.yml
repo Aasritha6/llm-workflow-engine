@@ -8,5 +8,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install fastapi uvicorn pydantic requests numpy faiss-cpu pytest httpx
+      - run: pip install fastapi uvicorn pydantic requests python-dotenv numpy faiss-cpu pytest httpx
       - run: pytest -q

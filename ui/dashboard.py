@@ -12,7 +12,9 @@ import time
 import pandas as pd
 import requests
 import streamlit as st
+from dotenv import load_dotenv
 
+load_dotenv(".env")
 API = os.getenv("HELIX_API", "http://localhost:8000")
 STATUS_COLOR = {"pending": "#f1f5f9", "running": "#fef08a", "done": "#dcfce7", "failed": "#fecaca", "skipped": "#e2e8f0"}
 
