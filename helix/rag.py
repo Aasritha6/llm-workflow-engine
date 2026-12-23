@@ -131,12 +131,13 @@ class KnowledgeBase:
         if not self.chunks:
             return []
         q = self.embedder.encode([query])
-        scores, ids = self.index.search(q, min(k, len(self.chunks)))
-        return [
-            Hit(source=self.chunks[i].source, text=self.chunks[i].text, score=float(s))
-            for s, i in zip(scores[0], ids[0])
-            if i >= 0 and s >= min_score
-        ]
+        with self._lock:  # add() must not change the index or the chunks between these two steps
+            scores, ids = self.index.search(q, min(k, len(self.chunks)))
+            return [
+                Hit(source=self.chunks[i].source, text=self.chunks[i].text, score=float(s))
+                for s, i in zip(scores[0], ids[0])
+                if i >= 0 and s >= min_score
+            ]
 
     def _drop_source(self, source: str) -> None:
         keep = [c for c in self.chunks if c.source != source]

@@ -1,3 +1,4 @@
+import threading
 import time
 
 from fastapi.testclient import TestClient
@@ -38,6 +39,29 @@ def test_index_persists(tmp_path):
     KnowledgeBase(tmp_path / "i").add("Persistent memory test sentence about kittens.", "cats")
     reopened = KnowledgeBase(tmp_path / "i")
     assert reopened.search("kittens")[0].source == "cats"
+
+
+def test_search_is_safe_while_a_source_is_replaced(tmp_path):
+    base = KnowledgeBase(tmp_path / "i")
+    base.add(" ".join(f"Cats sentence number {i} is here." for i in range(100)), "doc")
+    real_index = base.index
+    writers = []
+
+    class SlowIndex:
+        """Finds the ids, then gives another thread time to shrink the document."""
+
+        def search(self, q, k):
+            result = real_index.search(q, k)
+            writers.append(threading.Thread(target=base.add, args=("Cats.", "doc")))
+            writers[0].start()
+            writers[0].join(timeout=0.5)
+            return result
+
+    base.index = SlowIndex()
+    hits = base.search("cats sentence number 99", k=4)
+    writers[0].join()
+    assert len(hits) == 4
+    assert all("Cats sentence" in h.text for h in hits)
 
 
 # -- API -----------------------------------------------------------------------
