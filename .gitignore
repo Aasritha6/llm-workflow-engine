@@ -8,3 +8,4 @@ data/index/
 data/*.db
 node_modules/
 .DS_Store
+results/review_gate_mock.json
