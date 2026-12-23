@@ -1,6 +1,6 @@
 # Measuring LLM applications
 
-Three numbers matter for every LLM call: latency, tokens and cost. Latency is dominated by output length because tokens are generated one at a time. Prompt tokens are cheaper than completion tokens on most hosted APIs; for example Llama 3.3 70B on Groq is priced at about $0.59 per million input tokens and $0.79 per million output tokens.
+Three numbers matter for every LLM call: latency, tokens and cost. Latency is dominated by output length because tokens are generated one at a time. Prompt tokens are cheaper than completion tokens on most hosted APIs; for example, in December 2026 Groq listed gpt-oss-120b at $0.33 per million input tokens and $0.71 per million output tokens.
 
 APIs that follow the OpenAI format return a usage object with prompt_tokens and completion_tokens. These should be logged per call rather than estimated, since estimates based on characters or words can be off by 30 percent or more for code and non-English text.
 

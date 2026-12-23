@@ -15,10 +15,11 @@ from dataclasses import dataclass
 
 import requests
 
-# USD per 1M tokens (input, output). Ollama and mock are free.
+# USD per 1M tokens (input, output) from console.groq.com/docs/models, December 2026.
+# Any model that is not listed here is counted as free, including Ollama and mock.
 PRICES = {
-    "llama-3.3-70b-versatile": (0.59, 0.79),
-    "llama-3.1-8b-instant": (0.05, 0.08),
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
 }
 
 
@@ -46,12 +47,12 @@ class LLM:
     def __init__(self, provider: str | None = None, model: str | None = None, timeout: int = 120):
         self.provider = provider or os.getenv("LLM_PROVIDER") or ("groq" if os.getenv("GROQ_API_KEY") else "mock")
         self.timeout = timeout
-        defaults = {"groq": "llama-3.3-70b-versatile", "ollama": "llama3.1", "mock": "mock"}
+        defaults = {"groq": "openai/gpt-oss-120b", "ollama": "llama3.1", "mock": "mock"}
         if self.provider not in defaults:
             raise ValueError(f"Unknown provider {self.provider!r}, expected one of {list(defaults)}")
         self.model = model or os.getenv("LLM_MODEL") or defaults[self.provider]
 
-    def complete(self, system: str, prompt: str, temperature: float = 0.3, max_tokens: int = 1200) -> Completion:
+    def complete(self, system: str, prompt: str, temperature: float = 0.3, max_tokens: int = 4000) -> Completion:
         start = time.perf_counter()
         if self.provider == "groq":
             text, p_tok, c_tok = self._groq(system, prompt, temperature, max_tokens)
@@ -90,6 +91,8 @@ class LLM:
         data = resp.json()
         usage = data.get("usage", {})
         text = data["choices"][0]["message"]["content"]
+        if not text:
+            raise LLMError("Groq returned an empty answer")
         return text, usage.get("prompt_tokens", _estimate_tokens(prompt)), usage.get("completion_tokens", _estimate_tokens(text))
 
     def _ollama(self, system, prompt, temperature, max_tokens):
