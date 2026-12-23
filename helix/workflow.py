@@ -24,6 +24,14 @@ from typing import Callable
 
 from helix.agents import Agent, AgentResult, parse_verdict
 
+_CLOCK_START = time.time() - time.monotonic()
+
+
+def now() -> float:
+    """Current time as a timestamp. It follows the monotonic clock, so a correction of
+    the system clock during a run can't distort the recorded durations."""
+    return _CLOCK_START + time.monotonic()
+
 
 @dataclass
 class Step:
@@ -70,12 +78,12 @@ class Run:
     workflow: str
     steps: dict[str, StepRun]
     status: str = "running"  # running | done | needs_review | partial | failed
-    started_at: float = field(default_factory=time.time)
+    started_at: float = field(default_factory=now)
     finished_at: float | None = None
 
     @property
     def duration_ms(self) -> float:
-        end = self.finished_at or time.time()
+        end = self.finished_at or now()
         return (end - self.started_at) * 1000
 
     def totals(self) -> dict:
@@ -190,7 +198,7 @@ class Engine:
                         self.on_update(run, sr)
                     elif all(run.steps[w].status in finished for w in waits[step_id]):
                         sr.status = "running"
-                        sr.started_at = time.time()
+                        sr.started_at = now()
                         pending.discard(step_id)
                         self.on_update(run, sr)
                         running[pool.submit(self._run_step, run, sr)] = step_id
@@ -208,7 +216,7 @@ class Engine:
             run.status = "needs_review"
         else:
             run.status = "partial" if "done" in statuses else "failed"
-        run.finished_at = time.time()
+        run.finished_at = now()
         return run
 
     # -- one step ------------------------------------------------------------
@@ -224,7 +232,7 @@ class Engine:
             sr.status = "failed"
             sr.error = f"{type(exc).__name__}: {exc}"
         finally:
-            sr.finished_at = time.time()
+            sr.finished_at = now()
             self.on_update(run, sr)
 
     def _call_with_retry(self, run: Run, sr: StepRun, feedback: dict[str, str] | None = None) -> AgentResult:

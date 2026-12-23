@@ -116,6 +116,21 @@ def test_independent_branches_run_in_parallel():
     assert run.duration_ms < 1100
 
 
+def test_durations_ignore_system_clock_changes(monkeypatch):
+    # WSL and laptops waking from sleep correct the system clock by seconds at a time
+    real_time, calls = time.time, []
+
+    def jumping_clock():
+        calls.append(1)
+        return real_time() + 5 * len(calls)
+
+    monkeypatch.setattr(time, "time", jumping_clock)
+    engine = engine_with({"a": SlowAgent(delay=0)})
+    run = engine.execute(engine.new_run("t", [Step("x", "a", "x")]))
+    assert run.duration_ms < 1000
+    assert run.steps["x"].duration_ms < 1000
+
+
 def test_step_receives_only_its_dependencies_outputs():
     engine = engine_with({"a": SlowAgent(delay=0)})
     steps = [Step("x", "a", "x"), Step("y", "a", "y"), Step("z", "a", "z", ["x"])]
