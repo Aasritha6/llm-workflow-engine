@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def run_in(folder, *args, **extra_env):
-    env = {k: v for k, v in os.environ.items() if k not in ("HELIX_NO_APP", "LLM_MODEL", "GROQ_API_KEY")}
+    env = {k: v for k, v in os.environ.items() if k not in ("HELIX_NO_APP", "HELIX_DATA", "LLM_MODEL", "GROQ_API_KEY")}
     env.update(PYTHONPATH=str(REPO), EMBEDDINGS="hash", **extra_env)
     done = subprocess.run([sys.executable, *args], cwd=folder, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr

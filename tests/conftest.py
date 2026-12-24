@@ -6,6 +6,9 @@ os.environ["EMBEDDINGS"] = "hash"
 os.environ["HELIX_NO_APP"] = "1"
 os.environ.pop("GROQ_API_KEY", None)
 os.environ["LLM_PROVIDER"] = "mock"
+# Set here so that a developer's own .env can't change or slow down the tests.
+os.environ["MOCK_VERDICT"] = "PASS"
+os.environ["MOCK_LATENCY_MS"] = "0"
 
 import pytest  # noqa: E402
 
