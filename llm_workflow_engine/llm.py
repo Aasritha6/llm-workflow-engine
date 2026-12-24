@@ -22,6 +22,8 @@ PRICES = {
     "openai/gpt-oss-20b": (0.17, 0.36),
 }
 
+MAX_WAIT_S = 30  # the per-minute limit clears within this time, the daily one does not
+
 
 @dataclass
 class Completion:
@@ -78,17 +80,25 @@ class LLM:
         key = os.getenv("GROQ_API_KEY")
         if not key:
             raise LLMError("GROQ_API_KEY is not set")
-        resp = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
-            json={
-                "model": self.model,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-            },
-            timeout=self.timeout,
-        )
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        for attempt in range(2):
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {key}"},
+                json=body,
+                timeout=self.timeout,
+            )
+            if resp.status_code != 429:
+                break
+            wait_s = float(resp.headers.get("retry-after", 0))
+            if attempt == 1 or wait_s > MAX_WAIT_S:
+                raise LLMError("Groq's request limit is reached. Try again later.")
+            time.sleep(wait_s)
         if resp.status_code != 200:
             raise LLMError(f"Groq {resp.status_code}: {resp.text[:200]}")
         data = resp.json()

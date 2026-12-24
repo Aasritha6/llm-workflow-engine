@@ -35,18 +35,18 @@ python -m llm_workflow_engine compare topic_a=FAISS topic_b=Weaviate
 ```
 
 This works without an API key: it uses the mock model, so the output is placeholder text.
-The first run downloads the MiniLM embedding model. The install pulls in PyTorch, which
-takes several GB on Linux.
-
 For real output, edit `.env`: add a `GROQ_API_KEY`, or set `LLM_PROVIDER=ollama` to use a
 local Ollama server.
 
-For the API and dashboard, use two terminals:
+The dashboard and the API run separately:
 
 ```bash
-uvicorn llm_workflow_engine.api:app --port 8000
 streamlit run ui/dashboard.py
+uvicorn llm_workflow_engine.api:app --port 8000
 ```
+
+The dashboard runs the engine itself. Every visitor gets their own runs and documents, which are
+kept in memory and lost when the page is reloaded. The API saves its runs in `data/`.
 
 Two settings help when trying the mock model: `MOCK_LATENCY_MS=1500` slows it down enough
 to watch the parallel steps, and `MOCK_VERDICT=REVISE` shows the revision path.
@@ -102,11 +102,13 @@ You can also post your own graph to `/runs`:
 
 **Knowledge base (`llm_workflow_engine/rag.py`)**
 
-Text is split into chunks of about 600 characters with one sentence of overlap, embedded
-with `all-MiniLM-L6-v2` and stored in a FAISS `IndexFlatIP`. The vectors are normalised, so
-the inner product is the cosine similarity. Matches scoring below 0.2 are dropped, and the
-researcher is told when nothing was found. The index is saved to disk, and adding a source
-again replaces the old version. Four short notes in `data/knowledge/` are indexed on first
+Text is split into chunks of about 600 characters with one sentence of overlap, turned into
+vectors and stored in a FAISS `IndexFlatIP`. The vectors are normalised, so the inner product is
+the cosine similarity. By default they are hashed word counts, so search matches words, not
+meaning. For semantic search with `all-MiniLM-L6-v2`, install `requirements-semantic.txt` (it
+pulls in PyTorch, several GB on Linux) and set `EMBEDDINGS` as shown in `.env.example`. Matches
+below a cutoff (0.1 for word counts, 0.2 for MiniLM) are dropped, and the researcher is told when
+nothing was found. Adding a source again replaces the old version. Four short notes in `data/knowledge/` are indexed on first
 start.
 
 **API (`llm_workflow_engine/api.py`)**
@@ -122,13 +124,15 @@ start.
 
 **Tests**
 
-`pytest -q` runs 77 tests with the mock model and no API key. GitHub Actions runs them on
+`pytest -q` runs 99 tests with the mock model and no API key. GitHub Actions runs them on
 every push.
 
 ## Known limits
 
 - The order of steps is fixed by the graph. No agent plans the work or picks the next step;
   the only decision a model makes is the reviewer's verdict.
+- The reviewer can miss things. In a real run it passed a report with an overlap of "10-20 tokens"
+  that was not in the notes.
 - A review with a missing or unusual verdict, or one cut off at the token limit, ends as
   `needs_review` without a revision. A draft that was cut off is not marked.
 - If a review fails after its retries, or the revision does, the run ends as `partial` and
@@ -137,5 +141,7 @@ every push.
   Both are rejected when the run is submitted.
 - Runs live in the API process. If it stops in the middle of a run, that run stays
   `running` in the history and is not resumed.
+- The dashboard limits model calls per visitor and per day (`llm_workflow_engine/limits.py`). A
+  visitor is recognised by a hash of their IP address, so people on one network share a limit.
 - The API has no login or rate limit, so run it locally only.
 - Cost uses a small price table in `llm_workflow_engine/llm.py`. Groq models that aren't in it count as $0.

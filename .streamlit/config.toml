@@ -4,3 +4,6 @@ toolbarMode = "minimal"
 [theme]
 base = "light"
 primaryColor = "#0f766e"
+
+[server]
+maxUploadSize = 2

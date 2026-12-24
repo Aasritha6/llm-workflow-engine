@@ -324,7 +324,7 @@ def test_templates_are_valid(steps):
 
 def test_templates_run_end_to_end_with_mock_llm(kb):
     engine = engine_with(build_agents(LLM("mock"), kb))
-    run = engine.execute(engine.new_run("build_feature", build_feature("a rate limiter")))
+    run = engine.execute(engine.new_run("build_feature", build_feature("search in a FAISS index")))
     assert run.status == "done"
     # the mock reports how much upstream context it got; code and docs both got research
     assert "Received 0 chars" not in run.steps["code"].output

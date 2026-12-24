@@ -11,37 +11,19 @@ GET  /health
 from __future__ import annotations
 
 import os
-import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from llm_workflow_engine.agents import build_agents
 from llm_workflow_engine.llm import LLM
-from llm_workflow_engine.rag import KnowledgeBase
-from llm_workflow_engine.store import Store
 from llm_workflow_engine.templates import TEMPLATES
-from llm_workflow_engine.workflow import Engine, Step, WorkflowError
+from llm_workflow_engine.workflow import WorkflowError
+from llm_workflow_engine.workspace import RunIn, Workspace, build_steps
 
 load_dotenv(".env")  # must run before any setting below is read; real environment variables win
 DATA_DIR = Path(os.getenv("WORKFLOW_DATA", "data"))
-
-
-class StepIn(BaseModel):
-    id: str
-    agent: str
-    task: str
-    depends_on: list[str] = []
-    reviews: str | None = None
-
-
-class RunIn(BaseModel):
-    template: str | None = Field(None, description=f"one of {list(TEMPLATES)}")
-    params: dict[str, str] = {}
-    steps: list[StepIn] | None = Field(None, description="custom DAG instead of a template")
-    name: str | None = None
 
 
 class DocIn(BaseModel):
@@ -52,16 +34,10 @@ class DocIn(BaseModel):
 def create_app(llm: LLM | None = None, data_dir: Path = DATA_DIR, engine_kwargs: dict | None = None) -> FastAPI:
     app = FastAPI(title="LLM Workflow Engine", version="2.0")
     llm = llm or LLM()
-    kb = KnowledgeBase(data_dir / "index")
-    store = Store(data_dir / "workflow.db")
-    engine = Engine(build_agents(llm, kb), on_update=store.save_step, **(engine_kwargs or {}))
+    workspace = Workspace(llm, data_dir, engine_kwargs)
+    kb, store = workspace.kb, workspace.store
 
-    if len(kb) == 0:
-        # First start: index the bundled notes so the researcher has something to cite.
-        for path in sorted(Path("data/knowledge").glob("*.md")):
-            kb.add(path.read_text(), source=path.stem)
-
-    app.state.kb, app.state.store, app.state.engine = kb, store, engine
+    app.state.kb, app.state.store, app.state.engine = kb, store, workspace.engine
 
     @app.get("/health")
     def health():
@@ -73,31 +49,10 @@ def create_app(llm: LLM | None = None, data_dir: Path = DATA_DIR, engine_kwargs:
 
     @app.post("/runs", status_code=202)
     def start_run(body: RunIn):
-        if body.steps:
-            steps = [Step(**s.model_dump()) for s in body.steps]
-            name = body.name or "custom"
-        elif body.template in TEMPLATES:
-            build, required = TEMPLATES[body.template]
-            missing = [p for p in required if not body.params.get(p)]
-            if missing:
-                raise HTTPException(422, f"missing params: {missing}")
-            steps = build(**{p: body.params[p] for p in required})
-            name = body.template
-        else:
-            raise HTTPException(422, f"give either 'steps' or a template from {list(TEMPLATES)}")
-
         try:
-            run = engine.new_run(name, steps)
+            return {"run_id": workspace.start_run(*build_steps(body))}
         except WorkflowError as exc:
             raise HTTPException(422, str(exc)) from exc
-        store.save_run(run)
-
-        def work():
-            engine.execute(run)
-            store.save_run(run)
-
-        threading.Thread(target=work, daemon=True).start()
-        return {"run_id": run.id}
 
     @app.get("/runs")
     def list_runs(limit: int = 50):
