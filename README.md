@@ -35,6 +35,18 @@ There are four kinds of step. Each is a system prompt; all of them use the same 
 | coder      | writes a small Python solution with tests (the code is not executed)    |
 | reviewer   | lists problems and ends with `VERDICT: PASS` or `VERDICT: REVISE`       |
 
+## Use your own key
+
+Nobody needs a key to try the live demo. After the free runs,
+the mock model is used and the page says so. To carry on with the real model, open "Use your own
+key" in the sidebar and add your own Groq key. The demo's limits then don't apply, and its own key is
+never used for you, even if yours fails.
+
+Your key is kept only in your browser session's memory on the server. It is passed along as a function
+argument (`ui/own_key.py`), and never put in a global variable, an environment variable, a shared
+cache, a log or a file. A test lets two visitors use the app at the same time and checks which key every
+request carried.
+
 ## Run it
 
 In a Python 3.12 virtual environment:
@@ -135,7 +147,7 @@ start.
 
 **Tests**
 
-`pytest -q` runs 99 tests with the mock model and no API key. GitHub Actions runs them on
+`pytest -q` runs 103 tests with the mock model and no API key. GitHub Actions runs them on
 every push.
 
 ## Known limits
