@@ -1,226 +1,141 @@
-# Helix AI Agent Platform
+# Helix
 
-A production-grade **Multi-Agent AI System** featuring RAG, vector memory, multi-agent workflows, and a React dashboard — all running locally with zero cloud costs.
+A small Python engine that runs LLM steps as a dependency graph, with parallel branches, retries and a review step that can send work back.
 
----
+![tests](https://github.com/Aasritha6/Helix-AI/actions/workflows/ci.yml/badge.svg)
 
-## What It Does
+![Dashboard after a compare run with the mock model](docs/dashboard.png)
 
-This platform orchestrates multiple specialized AI agents that collaborate on complex tasks. A research agent gathers information, a writer agent produces content, a coder agent generates code, and a QA agent reviews everything — all coordinated through a workflow engine with shared memory and a knowledge base.
+*The `compare` workflow with the mock model, which waits 1.5 s per call and returns placeholder text.*
 
----
+## What it does
 
-## Architecture
+You describe a job as steps that depend on each other, for example research, then code
+and docs, then review. Helix runs independent steps at the same time and gives each step
+only the output of the steps it depends on. It records tokens, cost and time per step in
+SQLite and shows them in a Streamlit dashboard.
 
-```
-┌──────────────────────────────────────────────────────────┐
-│              React + TypeScript Dashboard                 │
-│        (dark theme, live charts, workflow builder)        │
-├──────────────────────────────────────────────────────────┤
-│                   FastAPI REST API                        │
-├──────────────────────────────────────────────────────────┤
-│             Multi-Agent Workflow Engine                   │
-│  ┌───────────┐  ┌──────────┐  ┌─────────┐  ┌─────────┐ │
-│  │ Research  │→ │  Writer  │→ │  Coder  │→ │   QA    │ │
-│  └───────────┘  └──────────┘  └─────────┘  └─────────┘ │
-├──────────────────────────────────────────────────────────┤
-│   FAISS RAG   │  SQLite Memory  │  Tools  │  Monitoring  │
-└──────────────────────────────────────────────────────────┘
-```
+There are four kinds of step. Each is a system prompt; all of them use the same model.
 
----
+| agent      | does                                                                    |
+|------------|-------------------------------------------------------------------------|
+| researcher | searches the knowledge base and answers from the passages it finds (RAG) |
+| writer     | turns earlier output into markdown                                      |
+| coder      | writes a small Python solution with tests (the code is not executed)    |
+| reviewer   | lists problems and ends with `VERDICT: PASS` or `VERDICT: REVISE`       |
 
-## Tech Stack
+## Run it
 
-| Layer | Technology |
-|---|---|
-| Backend | Python, FastAPI, Uvicorn |
-| Frontend | React 18, TypeScript, Tailwind CSS, Vite |
-| Vector Search | FAISS + sentence-transformers |
-| Database | SQLite + SQLAlchemy |
-| LLM Support | Ollama (local), HuggingFace API, mock mode |
-| Monitoring | psutil + custom performance tracker |
-| Charts | Recharts |
-| Animations | Framer Motion |
-
----
-
-## Quick Start
-
-### 1. Clone and install Python dependencies
+In a Python 3.12 virtual environment:
 
 ```bash
-git clone https://github.com/your-username/artify-ai-agent-platform.git
-cd artify-ai-agent-platform
 pip install -r requirements.txt
+cp .env.example .env
+python -m helix compare topic_a=FAISS topic_b=Weaviate
 ```
 
-### 2. Build the frontend
+This works without an API key: it uses the mock model, so the output is placeholder text.
+The first run downloads the MiniLM embedding model. The install pulls in PyTorch, which
+takes several GB on Linux.
+
+For real output, edit `.env`: add a `GROQ_API_KEY`, or set `LLM_PROVIDER=ollama` to use a
+local Ollama server.
+
+For the API and dashboard, use two terminals:
 
 ```bash
-cd frontend
-npm install
-npm run build
-cd ..
+uvicorn helix.api:app --port 8000
+streamlit run ui/dashboard.py
 ```
 
-### 3. Start the server
+Two settings help when trying the mock model: `MOCK_LATENCY_MS=1500` slows it down enough
+to watch the parallel steps, and `MOCK_VERDICT=REVISE` shows the revision path.
 
-```bash
-python main.py --api
-```
+## Results
 
-Open `http://localhost:8000` — the dashboard and API are both served from here.
+| what                                                      | result |
+|-----------------------------------------------------------|--------|
+| `compare`: time from start to finish, two branches in parallel | 4.8 s (4.7 to 4.9) |
+| `compare`: the same four LLM calls added up               | 6.0 s  |
+| review gate on or off, with a real model                  | not measured yet |
 
----
+The first time is the median and range of 10 runs on one machine (WSL2), with the mock
+model fixed at 1.5 s per call. Both times measure the scheduler, not a real model.
 
-## LLM Options
+`python scripts/compare_review_gate.py` measures the review gate. It scores each report
+before and after review and writes the scores, tokens, cost and time to `results/`. So far
+it has only been run with the mock model, to check that it works. Mock scores say nothing
+about quality, so none are shown here.
 
-The platform runs in **mock mode by default** (no setup needed). To use a real LLM:
+## How it works
 
-**Option 1 — Ollama (free, local)**
-```bash
-curl -fsSL https://ollama.com/install.sh | sh
-ollama pull llama3
-ollama serve
-```
+**Scheduler (`helix/workflow.py`)**
 
-**Option 2 — HuggingFace (free API tier)**
-```bash
-# Add to .env
-HUGGINGFACE_API_TOKEN=your_token_here
-```
+1. **Validate.** Unknown agents, missing dependencies, duplicate ids and cycles are
+   rejected before anything runs. The cycle check is Kahn's algorithm.
+2. **Schedule.** Every step whose dependencies are done goes into a thread pool. LLM calls
+   spend their time waiting on the network, so threads are enough.
+3. **Retry.** A failing step is tried again after 1 s and 2 s. If it still fails, the steps
+   that depend on it are marked `skipped` and unrelated branches keep going.
+4. **Review gate.** A reviewer step can name the step it `reviews`. On `REVISE`, that step
+   runs again with its previous draft and the review, and is then reviewed again. Other
+   steps that use the draft wait until the review ends. There is one revision at most. If
+   the last verdict is not a clear `PASS`, the run ends as `needs_review`, not `done`.
 
----
-
-## Other Modes
-
-```bash
-# Interactive CLI
-python main.py --interactive
-
-# Full system demo (no setup needed)
-python main.py --demo
-
-# Custom port
-python main.py --api --port 9000
-```
-
----
-
-## API Reference
-
-All endpoints are prefixed with `/api/`.
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/health` | GET | Health check |
-| `/api/stats` | GET | System-wide metrics |
-| `/api/agents/research` | POST | Run research agent |
-| `/api/agents/write` | POST | Run writer agent |
-| `/api/agents/code` | POST | Run coder agent |
-| `/api/agents/qa` | POST | Run QA agent |
-| `/api/workflows/execute` | POST | Run multi-agent workflow |
-| `/api/rag/query` | POST | Query the knowledge base |
-| `/api/rag/ingest` | POST | Add documents to knowledge base |
-| `/api/logs` | GET | View execution logs |
-
-### Example — Research Agent
-
-```bash
-curl -X POST http://localhost:8000/api/agents/research \
-  -H "Content-Type: application/json" \
-  -d '{"task": "Latest trends in AI agents", "llm_provider": "mock"}'
-```
-
-### Example — Multi-Agent Workflow
-
-```bash
-curl -X POST http://localhost:8000/api/workflows/execute \
-  -H "Content-Type: application/json" \
-  -d '{"workflow_type": "research_report", "topic": "AI in Healthcare"}'
-```
-
-Available workflow types: `research_report`, `code_project`, `content_creation`, `full_stack`
-
----
-
-## Python SDK Usage
-
-```python
-# Single agent
-from src.agents import ResearchAgent
-
-agent = ResearchAgent(llm_provider="mock")
-result = agent.execute("Trends in multi-agent systems")
-print(result.content)
-
-# Multi-agent workflow
-from src.workflows import MultiAgentCrew
-
-crew = MultiAgentCrew(llm_provider="mock")
-tasks = crew.create_workflow("research_report", topic="AI in Healthcare")
-result = crew.execute_workflow(tasks)
-print(result.final_output)
-
-# RAG — ingest and query
-from src.rag import RAGSystem
-
-rag = RAGSystem()
-rag.ingest_document("AI is transforming healthcare...", source="medical_journal")
-result = rag.query("How is AI used in healthcare?")
-print(result["answer_context"])
-```
-
----
-
-## Project Structure
+Built-in workflows (`helix/templates.py`):
 
 ```
-artify-ai-agent-platform/
-├── src/
-│   ├── agents/            # ResearchAgent, WriterAgent, CoderAgent, QAAgent
-│   ├── workflows/         # Multi-agent orchestration engine
-│   ├── rag/               # FAISS-based retrieval-augmented generation
-│   ├── memory/            # Conversation memory + vector semantic memory
-│   ├── tools/             # Web search, calculator, file system, database
-│   ├── prompts/           # Chain-of-Thought and Tree-of-Thought templates
-│   ├── monitoring/        # Latency, token, and cost tracking
-│   ├── api/               # FastAPI app and route definitions
-│   └── config/            # Settings and environment config
-├── frontend/              # React + TypeScript dashboard
-├── tests/                 # Test suite
-├── docs/                  # Architecture, API reference, deployment guide
-├── deploy/                # Dockerfile and docker-compose
-├── data/                  # Sample knowledge base documents
-├── main.py                # Entry point (CLI / API / demo)
-└── requirements.txt
+research_report   research -> draft -> review
+build_feature     research -> {code, docs} -> review
+compare           {research_a, research_b} -> compare -> review
 ```
 
----
+You can also post your own graph to `/runs`:
 
-## Running Tests
-
-```bash
-pytest tests/ -v
+```json
+{"steps": [
+  {"id": "r", "agent": "researcher", "task": "How do I pick a RAG chunk size?"},
+  {"id": "w", "agent": "writer", "task": "One-page guide", "depends_on": ["r"]},
+  {"id": "v", "agent": "reviewer", "task": "Check it", "depends_on": ["r", "w"], "reviews": "w"}
+]}
 ```
 
----
+**Knowledge base (`helix/rag.py`)**
 
-## Deployment
+Text is split into chunks of about 600 characters with one sentence of overlap, embedded
+with `all-MiniLM-L6-v2` and stored in a FAISS `IndexFlatIP`. The vectors are normalised, so
+the inner product is the cosine similarity. Matches scoring below 0.2 are dropped, and the
+researcher is told when nothing was found. The index is saved to disk, and adding a source
+again replaces the old version. Four short notes in `data/knowledge/` are indexed on first
+start.
 
-A `Dockerfile` and `docker-compose.yml` are included in the `deploy/` folder. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full instructions covering local Docker, AWS, GCP, and Azure.
+**API (`helix/api.py`)**
 
----
+| method | path            |                                               |
+|--------|-----------------|-----------------------------------------------|
+| POST   | `/runs`         | start a template or custom graph (returns id) |
+| GET    | `/runs/{id}`    | steps, outputs, sources, tokens, cost, timing |
+| GET    | `/runs`         | recent runs                                   |
+| GET    | `/metrics`      | per-agent success rate, latency, tokens       |
+| POST   | `/kb/documents` | index a document                              |
+| GET    | `/kb/search`    | query the knowledge base                      |
 
-## Documentation
+**Tests**
 
-- [Architecture](docs/ARCHITECTURE.md) — system design and data flow
-- [API Reference](docs/API_REFERENCE.md) — full endpoint documentation
-- [Deployment](docs/DEPLOYMENT.md) — local, Docker, and cloud setup
+`pytest -q` runs 77 tests with the mock model and no API key. GitHub Actions runs them on
+every push.
 
----
+## Known limits
 
-## License
-
-MIT — free for personal and commercial use.
+- The order of steps is fixed by the graph. No agent plans the work or picks the next step;
+  the only decision a model makes is the reviewer's verdict.
+- A review with a missing or unusual verdict, or one cut off at the token limit, ends as
+  `needs_review` without a revision. A draft that was cut off is not marked.
+- If a review fails after its retries, or the revision does, the run ends as `partial` and
+  steps waiting for that review still run, using the latest draft.
+- A step can have only one reviewer, and a step can't sit between a draft and its review.
+  Both are rejected when the run is submitted.
+- Runs live in the API process. If it stops in the middle of a run, that run stays
+  `running` in the history and is not resumed.
+- The API has no login or rate limit, so run it locally only.
+- Cost uses a small price table in `helix/llm.py`. Groq models that aren't in it count as $0.
