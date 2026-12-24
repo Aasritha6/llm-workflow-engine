@@ -191,6 +191,26 @@ def test_second_revise_ends_as_needs_review():
     assert run.status == "needs_review"
 
 
+class FixedReviewer(Agent):
+    def __init__(self, text, truncated=False):
+        self.text, self.truncated = text, truncated
+
+    def run(self, task, upstream):
+        completion = fake_completion(self.text)
+        completion.truncated = self.truncated
+        return AgentResult(self.text, completion)
+
+
+@pytest.mark.parametrize("reviewer", [FixedReviewer("looks fine to me"), FixedReviewer("VERDICT: PASS", truncated=True)])
+def test_unclear_or_cut_off_review_ends_as_needs_review(reviewer):
+    engine = engine_with({"a": RecordingAgent(), "reviewer": reviewer})
+    steps = [Step("draft", "a", "d"), Step("review", "reviewer", "c", ["draft"], reviews="draft")]
+    run = engine.execute(engine.new_run("t", steps))
+    assert run.steps["review"].status == "needs_review"
+    assert run.status == "needs_review"
+    assert run.steps["draft"].revisions == 0  # there is no clear request to act on
+
+
 def test_steps_after_a_needs_review_step_still_run():
     agents = {"a": RecordingAgent(), "reviewer": ScriptedReviewer(["REVISE", "REVISE"])}
     engine = engine_with(agents)
@@ -260,7 +280,14 @@ def test_usage_is_summed_across_attempts_and_steps():
 def test_parse_verdict():
     assert parse_verdict("blah\nVERDICT: REVISE") == "revise"
     assert parse_verdict("verdict: pass") == "pass"
-    assert parse_verdict("no verdict line") == "pass"
+
+
+@pytest.mark.parametrize("text", [
+    "", "no verdict line", "VERDICT:", "VERDICT: NOT PASS", "Final verdict: FAIL", "VERDICT: PASS or REVISE",
+    "VERDICT: PASS once the numbers are fixed", "VERDICT: PASS\nFinal verdict: FAIL",
+])
+def test_unclear_verdict_is_never_a_pass(text):
+    assert parse_verdict(text) == "unclear"
 
 
 @pytest.mark.parametrize("text, verdict", [
@@ -269,6 +296,11 @@ def test_parse_verdict():
     ("**VERDICT: REVISE**", "revise"),
     ("## Verdict: `REVISE`", "revise"),
     ("I first thought VERDICT: PASS\nbut the numbers are wrong.\nVERDICT: REVISE", "revise"),
+    ("VERDICT - REVISE", "revise"),
+    ('VERDICT: "REVISE"', "revise"),
+    ("VERDICT: [REVISE]", "revise"),
+    ("VERDICT: REVISE, the numbers are wrong", "revise"),
+    ("**VERDICT: PASS.**", "pass"),
     ("VERDICT: REVISE would be too harsh.\n**VERDICT:** PASS", "pass"),
 ])
 def test_parse_verdict_with_markdown_and_repeats(text, verdict):

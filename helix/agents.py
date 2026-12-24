@@ -85,15 +85,18 @@ class Reviewer(Agent):
     )
 
 
-VERDICT_RE = re.compile(r"VERDICT:\s*(PASS|REVISE)", re.I)
-
-
 def parse_verdict(text: str) -> str:
-    """Returns 'pass' or 'revise'. Models often bold the verdict or mention one while
-    thinking aloud, so markdown is removed and the last verdict counts. A review
-    without a verdict counts as pass."""
-    verdicts = VERDICT_RE.findall(re.sub(r"[*_`]", "", text))
-    return verdicts[-1].lower() if verdicts else "pass"
+    """Returns 'pass', 'revise' or 'unclear', from the last verdict in the review.
+
+    A pass has to be exactly 'VERDICT: PASS', ignoring markdown and punctuation, so an
+    odd or missing verdict is never mistaken for approval."""
+    verdicts = re.findall(r"VERDICT[\W_]*(.*)", text, re.I)
+    if not verdicts:
+        return "unclear"
+    words = re.findall(r"[a-z]+", verdicts[-1].lower())
+    if words == ["pass"]:
+        return "pass"
+    return "revise" if words[:1] == ["revise"] else "unclear"
 
 
 def build_agents(llm: LLM, kb: KnowledgeBase | None) -> dict[str, Agent]:

@@ -32,6 +32,7 @@ class Completion:
     completion_tokens: int
     latency_ms: float
     cost_usd: float = 0.0
+    truncated: bool = False  # the answer was cut off at the token limit
 
 
 class LLMError(RuntimeError):
@@ -54,10 +55,11 @@ class LLM:
 
     def complete(self, system: str, prompt: str, temperature: float = 0.3, max_tokens: int = 4000) -> Completion:
         start = time.perf_counter()
+        truncated = False
         if self.provider == "groq":
-            text, p_tok, c_tok = self._groq(system, prompt, temperature, max_tokens)
+            text, p_tok, c_tok, truncated = self._groq(system, prompt, temperature, max_tokens)
         elif self.provider == "ollama":
-            text, p_tok, c_tok = self._ollama(system, prompt, temperature, max_tokens)
+            text, p_tok, c_tok, truncated = self._ollama(system, prompt, temperature, max_tokens)
         else:
             text, p_tok, c_tok = self._mock(system, prompt)
         in_price, out_price = PRICES.get(self.model, (0.0, 0.0))
@@ -69,6 +71,7 @@ class LLM:
             completion_tokens=c_tok,
             latency_ms=(time.perf_counter() - start) * 1000,
             cost_usd=(p_tok * in_price + c_tok * out_price) / 1_000_000,
+            truncated=truncated,
         )
 
     def _groq(self, system, prompt, temperature, max_tokens):
@@ -90,10 +93,16 @@ class LLM:
             raise LLMError(f"Groq {resp.status_code}: {resp.text[:200]}")
         data = resp.json()
         usage = data.get("usage", {})
-        text = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        text = choice["message"]["content"]
         if not text:
             raise LLMError("Groq returned an empty answer")
-        return text, usage.get("prompt_tokens", _estimate_tokens(prompt)), usage.get("completion_tokens", _estimate_tokens(text))
+        return (
+            text,
+            usage.get("prompt_tokens", _estimate_tokens(prompt)),
+            usage.get("completion_tokens", _estimate_tokens(text)),
+            choice.get("finish_reason") == "length",
+        )
 
     def _ollama(self, system, prompt, temperature, max_tokens):
         base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
@@ -114,7 +123,12 @@ class LLM:
             raise LLMError(f"Ollama {resp.status_code}: {resp.text[:200]}")
         data = resp.json()
         text = data["message"]["content"]
-        return text, data.get("prompt_eval_count", _estimate_tokens(prompt)), data.get("eval_count", _estimate_tokens(text))
+        return (
+            text,
+            data.get("prompt_eval_count", _estimate_tokens(prompt)),
+            data.get("eval_count", _estimate_tokens(text)),
+            data.get("done_reason") == "length",
+        )
 
     def _mock(self, system, prompt):
         # Short, deterministic and obviously fake, but it echoes the task and how much

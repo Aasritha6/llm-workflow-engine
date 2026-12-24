@@ -7,11 +7,12 @@ from helix.llm import LLM, LLMError
 class FakeResponse:
     status_code = 200
 
-    def __init__(self, content):
+    def __init__(self, content, finish_reason="stop"):
         self.content = content
+        self.finish_reason = finish_reason
 
     def json(self):
-        return {"choices": [{"message": {"content": self.content}}],
+        return {"choices": [{"message": {"content": self.content}, "finish_reason": self.finish_reason}],
                 "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}}
 
 
@@ -39,3 +40,20 @@ def test_empty_groq_answer_is_an_error(groq, monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *a, **kw: FakeResponse(""))
     with pytest.raises(LLMError, match="empty"):
         groq.complete("s", "p")
+
+
+@pytest.mark.parametrize("reason, truncated", [("stop", False), ("length", True)])
+def test_groq_answer_cut_off_at_the_token_limit_is_marked(groq, monkeypatch, reason, truncated):
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: FakeResponse("half an ans", reason))
+    assert groq.complete("s", "p").truncated is truncated
+
+
+def test_ollama_answer_cut_off_at_the_token_limit_is_marked(monkeypatch):
+    class OllamaResponse:
+        status_code = 200
+
+        def json(self):
+            return {"message": {"content": "half an ans"}, "done_reason": "length"}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: OllamaResponse())
+    assert LLM("ollama").complete("s", "p").truncated is True

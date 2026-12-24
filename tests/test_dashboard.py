@@ -27,4 +27,4 @@ def test_dashboard_shows_a_needs_review_run(tmp_path, monkeypatch):
     page.sidebar.radio[0].set_value("History").run()
     assert not page.exception
     assert page.metric[0].value == "needs_review"
-    assert "still asked for changes" in page.warning[0].value
+    assert "did not end in a clear pass" in page.warning[0].value

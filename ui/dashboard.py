@@ -66,7 +66,7 @@ def show_run(run: dict) -> None:
     cols[4].metric("Cost", f"${t.get('cost_usd', 0):.4f}")
 
     if run["status"] == "needs_review":
-        st.warning("The reviewer still asked for changes after the last revision. Read the review before using this output.")
+        st.warning("The last review did not end in a clear pass. Read it before using this output.")
 
     st.graphviz_chart(dag_dot(run["steps"]), use_container_width=False)
 

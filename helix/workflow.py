@@ -10,7 +10,7 @@
   everything downstream of it is marked skipped and the rest of the DAG carries on.
 - Review gate: a reviewer step can name a step it `reviews`. On 'VERDICT: REVISE'
   that step is re-run once with its previous draft and the review attached, then
-  reviewed again. If the last verdict is still REVISE the run ends as needs_review.
+  reviewed again. If the last verdict is not a clear PASS the run ends as needs_review.
   Other steps that use the reviewed step wait until its review has finished.
 """
 from __future__ import annotations
@@ -159,6 +159,11 @@ def validate(steps: list[Step], agents: dict[str, Agent]) -> list[str]:
     return order
 
 
+def _verdict(review: AgentResult) -> str:
+    # A review that was cut off may have lost its real verdict.
+    return "unclear" if review.completion.truncated else parse_verdict(review.text)
+
+
 class Engine:
     def __init__(
         self,
@@ -255,7 +260,7 @@ class Engine:
     def _review_loop(self, run: Run, review: StepRun, result: AgentResult) -> bool:
         """Returns True if the last verdict is a pass."""
         target = run.steps[review.step.reviews]
-        while parse_verdict(result.text) == "revise" and review.revisions < self.max_revisions:
+        while _verdict(result) == "revise" and review.revisions < self.max_revisions:
             review.revisions += 1
             target.revisions += 1
             feedback = {
@@ -267,4 +272,4 @@ class Engine:
             self.on_update(run, target)
             result = self._call_with_retry(run, review)
             review.output = result.text
-        return parse_verdict(result.text) == "pass"
+        return _verdict(result) == "pass"
