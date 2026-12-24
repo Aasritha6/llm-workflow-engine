@@ -26,6 +26,21 @@ def test_search_returns_nothing_for_unrelated_query(kb):
     assert kb.search("recipe for chocolate cake with frosting", min_score=0.3) == []
 
 
+def test_hashed_search_ignores_common_words(kb):
+    assert kb.search("Research: the history of the Roman empire") == []
+    assert kb.search("sourdough bread") == []
+    assert kb.search("Research: FAISS")
+    assert kb.search("Research: chunk size for RAG")[0].source == "retrieval-augmented-generation"
+
+
+def test_knowledge_base_can_stay_in_memory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    base = KnowledgeBase(None)
+    base.add("Kittens sleep all day.", "cats")
+    assert base.search("kittens")[0].source == "cats"
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_reingesting_a_source_replaces_it(tmp_path):
     base = KnowledgeBase(tmp_path / "i")
     base.add("Alpha beta gamma. " * 50, "doc")
@@ -73,6 +88,7 @@ def test_replacing_a_source_embeds_only_the_new_text(tmp_path):
 
     class CountingEmbedder:
         dim = real_embedder.dim
+        min_score = real_embedder.min_score
 
         def encode(self, texts):
             embedded.extend(texts)

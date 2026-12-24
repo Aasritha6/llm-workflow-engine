@@ -61,3 +61,28 @@ def test_ollama_answer_cut_off_at_the_token_limit_is_marked(monkeypatch):
 
 def test_only_groq_calls_have_a_cost():
     assert LLM("mock", model="openai/gpt-oss-120b").complete("s", "p").cost_usd == 0
+
+
+class Busy:
+    status_code = 429
+    text = "Rate limit reached"
+
+    def __init__(self, seconds):
+        self.headers = {"retry-after": seconds}
+
+
+def test_groq_rate_limit_is_waited_out(groq, monkeypatch):
+    waits, replies = [], [Busy("7"), FakeResponse("hello")]
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: replies.pop(0))
+    monkeypatch.setattr("llm_workflow_engine.llm.time.sleep", waits.append)
+    assert groq.complete("s", "p").text == "hello"
+    assert waits == [7.0]
+
+
+def test_groq_daily_limit_is_not_waited_out(groq, monkeypatch):
+    waits = []
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: Busy("864"))
+    monkeypatch.setattr("llm_workflow_engine.llm.time.sleep", waits.append)
+    with pytest.raises(LLMError, match="request limit"):
+        groq.complete("s", "p")
+    assert waits == []

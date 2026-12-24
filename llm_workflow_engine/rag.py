@@ -1,8 +1,8 @@
 """Knowledge base: chunk -> embed -> FAISS inner-product index.
 
-Embeddings come from sentence-transformers (all-MiniLM-L6-v2). For tests or
-machines without the model, EMBEDDINGS=hash switches to a hashed bag-of-words
-vector: not semantic, but deterministic and offline.
+By default the vectors are hashed word counts: they match words, not meaning, but
+need no model. For semantic search, install requirements-semantic.txt and set
+EMBEDDINGS=sentence-transformers/all-MiniLM-L6-v2.
 
 The index and chunk metadata are saved under data/index/ (FAISS file + JSON),
 so ingested documents survive restarts.
@@ -20,7 +20,13 @@ from pathlib import Path
 import faiss
 import numpy as np
 
-DIM_HASH = 384
+DIM_HASH = 4096  # enough slots that two different words rarely share one
+# Words that say nothing about the topic. Without this, "the" and "of" match every note.
+COMMON_WORDS = set(
+    "a about an and are as at be by can do does for from how i in is it its my of on or should "
+    "that the their this to was what when where which why will with you your "
+    "background find relevant research".split()
+)
 
 
 @dataclass
@@ -39,17 +45,24 @@ class Hit:
 
 class HashEmbedder:
     dim = DIM_HASH
+    min_score = 0.1  # one matching word in a long passage scores about 0.12
 
     def encode(self, texts: list[str]) -> np.ndarray:
         out = np.zeros((len(texts), self.dim), dtype="float32")
         for i, text in enumerate(texts):
             for tok in re.findall(r"[a-z0-9]+", text.lower()):
+                if tok in COMMON_WORDS:
+                    continue
+                if len(tok) > 3 and tok.endswith("s"):
+                    tok = tok[:-1]  # so that "chunks" matches "chunk"
                 h = int(hashlib.md5(tok.encode()).hexdigest(), 16)
                 out[i, h % self.dim] += 1.0
         return _normalize(out)
 
 
 class STEmbedder:
+    min_score = 0.2
+
     def __init__(self, name: str):
         from sentence_transformers import SentenceTransformer
 
@@ -75,7 +88,7 @@ def get_embedder():
     global _embedder
     with _embedder_lock:
         if _embedder is None:
-            name = os.getenv("EMBEDDINGS", "sentence-transformers/all-MiniLM-L6-v2")
+            name = os.getenv("EMBEDDINGS") or "hash"
             _embedder = HashEmbedder() if name == "hash" else STEmbedder(name)
     return _embedder
 
@@ -96,8 +109,9 @@ def chunk_text(text: str, source: str, max_chars: int = 600, overlap_sentences: 
 
 
 class KnowledgeBase:
-    def __init__(self, index_dir: str | Path = "data/index"):
-        self.dir = Path(index_dir)
+    def __init__(self, index_dir: str | Path | None = "data/index"):
+        """Without an index_dir, the index stays in memory."""
+        self.dir = Path(index_dir) if index_dir else None
         self.embedder = get_embedder()
         self.chunks: list[Chunk] = []
         self.index = faiss.IndexFlatIP(self.embedder.dim)
@@ -127,9 +141,11 @@ class KnowledgeBase:
             self._save()
         return len(new)
 
-    def search(self, query: str, k: int = 4, min_score: float = 0.2) -> list[Hit]:
+    def search(self, query: str, k: int = 4, min_score: float | None = None) -> list[Hit]:
         if not self.chunks:
             return []
+        if min_score is None:
+            min_score = self.embedder.min_score
         q = self.embedder.encode([query])
         with self._lock:  # add() must not change the index or the chunks between these two steps
             scores, ids = self.index.search(q, min(k, len(self.chunks)))
@@ -148,11 +164,15 @@ class KnowledgeBase:
         self.chunks = [self.chunks[i] for i in keep]
 
     def _save(self) -> None:
+        if self.dir is None:
+            return
         self.dir.mkdir(parents=True, exist_ok=True)
         faiss.write_index(self.index, str(self.dir / "chunks.faiss"))
         (self.dir / "chunks.json").write_text(json.dumps([asdict(c) for c in self.chunks]))
 
     def _load(self) -> None:
+        if self.dir is None:
+            return
         idx, meta = self.dir / "chunks.faiss", self.dir / "chunks.json"
         if not (idx.exists() and meta.exists()):
             return
