@@ -140,11 +140,12 @@ class KnowledgeBase:
             ]
 
     def _drop_source(self, source: str) -> None:
-        keep = [c for c in self.chunks if c.source != source]
+        # Reuse the stored vectors: embedding again is slow and would block searches.
+        keep = [i for i, c in enumerate(self.chunks) if c.source != source]
+        vectors = self.index.reconstruct_n(0, self.index.ntotal)[keep]
         self.index = faiss.IndexFlatIP(self.embedder.dim)
-        if keep:
-            self.index.add(self.embedder.encode([c.text for c in keep]))
-        self.chunks = keep
+        self.index.add(vectors)
+        self.chunks = [self.chunks[i] for i in keep]
 
     def _save(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)

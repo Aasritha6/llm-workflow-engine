@@ -51,6 +51,7 @@ def test_search_is_safe_while_a_source_is_replaced(tmp_path):
         """Finds the ids, then gives another thread time to shrink the document."""
 
         def search(self, q, k):
+            base.index = real_index
             result = real_index.search(q, k)
             writers.append(threading.Thread(target=base.add, args=("Cats.", "doc")))
             writers[0].start()
@@ -62,6 +63,27 @@ def test_search_is_safe_while_a_source_is_replaced(tmp_path):
     writers[0].join()
     assert len(hits) == 4
     assert all("Cats sentence" in h.text for h in hits)
+
+
+def test_replacing_a_source_embeds_only_the_new_text(tmp_path):
+    base = KnowledgeBase(tmp_path / "i")
+    base.add("Old notes about dogs.", "doc")
+    base.add("Kittens sleep all day.", "cats")
+    real_embedder, embedded = base.embedder, []
+
+    class CountingEmbedder:
+        dim = real_embedder.dim
+
+        def encode(self, texts):
+            embedded.extend(texts)
+            return real_embedder.encode(texts)
+
+    base.embedder = CountingEmbedder()
+    base.add("New notes about birds.", "doc")
+    assert embedded == ["New notes about birds."]
+    assert base.search("kittens sleep")[0].source == "cats"
+    assert base.search("notes about birds")[0].text == "New notes about birds."
+    assert base.search("dogs") == []
 
 
 # -- API -----------------------------------------------------------------------
