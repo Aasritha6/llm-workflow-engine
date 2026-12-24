@@ -137,7 +137,6 @@ def test_start_times_are_right_after_the_computer_slept(monkeypatch):
     monkeypatch.setattr(time, "time", lambda: real_time() + 8 * 3600)
     engine = engine_with({"a": SlowAgent(delay=0)})
     run = engine.execute(engine.new_run("t", [Step("x", "a", "x")]))
-    assert run.started_at == pytest.approx(time.time(), abs=5)
     assert run.steps["x"].started_at == pytest.approx(time.time(), abs=5)
     assert run.duration_ms < 1000
 

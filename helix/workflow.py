@@ -24,6 +24,7 @@ from typing import Callable
 
 from helix.agents import Agent, AgentResult, parse_verdict
 
+
 def seconds_since(monotonic_start: float) -> float:
     """Elapsed time by the monotonic clock, which ignores corrections of the system clock."""
     return time.monotonic() - monotonic_start

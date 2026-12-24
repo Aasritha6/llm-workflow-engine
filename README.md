@@ -122,7 +122,7 @@ start.
 
 **Tests**
 
-`pytest -q` runs  tests with the mock model and no API key. GitHub Actions runs them on
+`pytest -q` runs 77 tests with the mock model and no API key. GitHub Actions runs them on
 every push.
 
 ## Known limits
