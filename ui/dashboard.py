@@ -1,6 +1,6 @@
-"""Helix dashboard. Talks to the API only.
+"""LLM Workflow Engine dashboard. Talks to the API only.
 
-    uvicorn helix.api:app --port 8000
+    uvicorn llm_workflow_engine.api:app --port 8000
     streamlit run ui/dashboard.py
 """
 from __future__ import annotations
@@ -15,10 +15,10 @@ import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv(".env")
-API = os.getenv("HELIX_API", "http://localhost:8000")
+API = os.getenv("WORKFLOW_API", "http://localhost:8000")
 STATUS_COLOR = {"pending": "#f1f5f9", "running": "#fef08a", "done": "#dcfce7", "needs_review": "#fed7aa", "failed": "#fecaca", "skipped": "#e2e8f0"}
 
-st.set_page_config(page_title="Helix", layout="wide")
+st.set_page_config(page_title="LLM Workflow Engine", layout="wide")
 st.markdown(
     """
     <style>
@@ -90,10 +90,10 @@ def show_run(run: dict) -> None:
 try:
     health = get("/health")
 except requests.RequestException:
-    st.error(f"API not reachable at {API}. Start it with `uvicorn helix.api:app --port 8000`.")
+    st.error(f"API not reachable at {API}. Start it with `uvicorn llm_workflow_engine.api:app --port 8000`.")
     st.stop()
 
-st.sidebar.title("Helix")
+st.sidebar.title("LLM Workflow Engine")
 st.sidebar.caption(f"{health['provider']} · {health['model']}  \n{health['kb_chunks']} chunks indexed")
 page = st.sidebar.radio("", ["Run", "History", "Agents", "Knowledge base"], label_visibility="collapsed")
 

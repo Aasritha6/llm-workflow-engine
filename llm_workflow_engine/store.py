@@ -6,7 +6,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from helix.workflow import Run, StepRun
+from llm_workflow_engine.workflow import Run, StepRun
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS steps (
 
 
 class Store:
-    def __init__(self, path: str | Path = "data/helix.db"):
+    def __init__(self, path: str | Path = "data/workflow.db"):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row

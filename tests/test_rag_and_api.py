@@ -3,9 +3,9 @@ import time
 
 from fastapi.testclient import TestClient
 
-from helix.api import create_app
-from helix.llm import LLM
-from helix.rag import KnowledgeBase, chunk_text
+from llm_workflow_engine.api import create_app
+from llm_workflow_engine.llm import LLM
+from llm_workflow_engine.rag import KnowledgeBase, chunk_text
 
 
 def test_chunks_respect_size_and_overlap():
@@ -159,7 +159,7 @@ def test_search_rejects_a_result_count_below_one(tmp_path):
 
 def test_knowledge_base_endpoints(tmp_path):
     c = client(tmp_path)
-    assert c.post("/kb/documents", json={"source": "notes", "text": "Helix retries failed steps with exponential backoff."}).json()["chunks"] == 1
+    assert c.post("/kb/documents", json={"source": "notes", "text": "The engine retries failed steps with exponential backoff."}).json()["chunks"] == 1
     assert c.get("/kb/search", params={"q": "exponential backoff retries"}).json()[0]["source"] in {"notes", "multi-agent-systems"}
     assert "notes" in c.get("/kb/sources").json()
     assert c.get("/health").json()["provider"] == "mock"

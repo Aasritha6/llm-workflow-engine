@@ -1,8 +1,8 @@
-# Helix
+# LLM Workflow Engine
 
 A small Python engine that runs LLM steps as a dependency graph, with parallel branches, retries and a review step that can send work back.
 
-![tests](https://github.com/Aasritha6/Helix-AI/actions/workflows/ci.yml/badge.svg)
+![tests](https://github.com/Aasritha6/llm-workflow-engine/actions/workflows/ci.yml/badge.svg)
 
 ![Dashboard after a compare run with the mock model](docs/dashboard.png)
 
@@ -11,7 +11,7 @@ A small Python engine that runs LLM steps as a dependency graph, with parallel b
 ## What it does
 
 You describe a job as steps that depend on each other, for example research, then code
-and docs, then review. Helix runs independent steps at the same time and gives each step
+and docs, then review. The engine runs independent steps at the same time and gives each step
 only the output of the steps it depends on. It records tokens, cost and time per step in
 SQLite and shows them in a Streamlit dashboard.
 
@@ -31,7 +31,7 @@ In a Python 3.12 virtual environment:
 ```bash
 pip install -r requirements.txt
 cp .env.example .env
-python -m helix compare topic_a=FAISS topic_b=Weaviate
+python -m llm_workflow_engine compare topic_a=FAISS topic_b=Weaviate
 ```
 
 This works without an API key: it uses the mock model, so the output is placeholder text.
@@ -44,7 +44,7 @@ local Ollama server.
 For the API and dashboard, use two terminals:
 
 ```bash
-uvicorn helix.api:app --port 8000
+uvicorn llm_workflow_engine.api:app --port 8000
 streamlit run ui/dashboard.py
 ```
 
@@ -69,7 +69,7 @@ about quality, so none are shown here.
 
 ## How it works
 
-**Scheduler (`helix/workflow.py`)**
+**Scheduler (`llm_workflow_engine/workflow.py`)**
 
 1. **Validate.** Unknown agents, missing dependencies, duplicate ids and cycles are
    rejected before anything runs. The cycle check is Kahn's algorithm.
@@ -82,7 +82,7 @@ about quality, so none are shown here.
    steps that use the draft wait until the review ends. There is one revision at most. If
    the last verdict is not a clear `PASS`, the run ends as `needs_review`, not `done`.
 
-Built-in workflows (`helix/templates.py`):
+Built-in workflows (`llm_workflow_engine/templates.py`):
 
 ```
 research_report   research -> draft -> review
@@ -100,7 +100,7 @@ You can also post your own graph to `/runs`:
 ]}
 ```
 
-**Knowledge base (`helix/rag.py`)**
+**Knowledge base (`llm_workflow_engine/rag.py`)**
 
 Text is split into chunks of about 600 characters with one sentence of overlap, embedded
 with `all-MiniLM-L6-v2` and stored in a FAISS `IndexFlatIP`. The vectors are normalised, so
@@ -109,7 +109,7 @@ researcher is told when nothing was found. The index is saved to disk, and addin
 again replaces the old version. Four short notes in `data/knowledge/` are indexed on first
 start.
 
-**API (`helix/api.py`)**
+**API (`llm_workflow_engine/api.py`)**
 
 | method | path            |                                               |
 |--------|-----------------|-----------------------------------------------|
@@ -138,4 +138,4 @@ every push.
 - Runs live in the API process. If it stops in the middle of a run, that run stays
   `running` in the history and is not resumed.
 - The API has no login or rate limit, so run it locally only.
-- Cost uses a small price table in `helix/llm.py`. Groq models that aren't in it count as $0.
+- Cost uses a small price table in `llm_workflow_engine/llm.py`. Groq models that aren't in it count as $0.

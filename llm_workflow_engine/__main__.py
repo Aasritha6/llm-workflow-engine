@@ -1,7 +1,7 @@
 """Run a workflow from the terminal without the API.
 
-    python -m helix research_report topic="vector databases"
-    python -m helix compare topic_a=FAISS topic_b=Weaviate
+    python -m llm_workflow_engine research_report topic="vector databases"
+    python -m llm_workflow_engine compare topic_a=FAISS topic_b=Weaviate
 """
 from __future__ import annotations
 
@@ -10,16 +10,16 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from helix.agents import build_agents
-from helix.llm import LLM
-from helix.rag import KnowledgeBase
-from helix.templates import TEMPLATES
-from helix.workflow import Engine
+from llm_workflow_engine.agents import build_agents
+from llm_workflow_engine.llm import LLM
+from llm_workflow_engine.rag import KnowledgeBase
+from llm_workflow_engine.templates import TEMPLATES
+from llm_workflow_engine.workflow import Engine
 
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] not in TEMPLATES:
-        print(f"usage: python -m helix <{'|'.join(TEMPLATES)}> key=value ...")
+        print(f"usage: python -m llm_workflow_engine <{'|'.join(TEMPLATES)}> key=value ...")
         return 2
     build, required = TEMPLATES[argv[0]]
     params = dict(a.split("=", 1) for a in argv[1:] if "=" in a)

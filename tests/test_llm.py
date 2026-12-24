@@ -1,7 +1,7 @@
 import pytest
 import requests
 
-from helix.llm import LLM, LLMError
+from llm_workflow_engine.llm import LLM, LLMError
 
 
 class FakeResponse:

@@ -22,7 +22,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Callable
 
-from helix.agents import Agent, AgentResult, parse_verdict
+from llm_workflow_engine.agents import Agent, AgentResult, parse_verdict
 
 
 def seconds_since(monotonic_start: float) -> float:

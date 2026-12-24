@@ -18,15 +18,15 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from helix.agents import build_agents
-from helix.llm import LLM
-from helix.rag import KnowledgeBase
-from helix.store import Store
-from helix.templates import TEMPLATES
-from helix.workflow import Engine, Step, WorkflowError
+from llm_workflow_engine.agents import build_agents
+from llm_workflow_engine.llm import LLM
+from llm_workflow_engine.rag import KnowledgeBase
+from llm_workflow_engine.store import Store
+from llm_workflow_engine.templates import TEMPLATES
+from llm_workflow_engine.workflow import Engine, Step, WorkflowError
 
 load_dotenv(".env")  # must run before any setting below is read; real environment variables win
-DATA_DIR = Path(os.getenv("HELIX_DATA", "data"))
+DATA_DIR = Path(os.getenv("WORKFLOW_DATA", "data"))
 
 
 class StepIn(BaseModel):
@@ -50,10 +50,10 @@ class DocIn(BaseModel):
 
 
 def create_app(llm: LLM | None = None, data_dir: Path = DATA_DIR, engine_kwargs: dict | None = None) -> FastAPI:
-    app = FastAPI(title="Helix", version="2.0")
+    app = FastAPI(title="LLM Workflow Engine", version="2.0")
     llm = llm or LLM()
     kb = KnowledgeBase(data_dir / "index")
-    store = Store(data_dir / "helix.db")
+    store = Store(data_dir / "workflow.db")
     engine = Engine(build_agents(llm, kb), on_update=store.save_step, **(engine_kwargs or {}))
 
     if len(kb) == 0:
@@ -131,4 +131,4 @@ def create_app(llm: LLM | None = None, data_dir: Path = DATA_DIR, engine_kwargs:
     return app
 
 
-app = create_app() if os.getenv("HELIX_NO_APP") is None else None
+app = create_app() if os.getenv("WORKFLOW_NO_APP") is None else None
