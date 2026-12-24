@@ -57,3 +57,7 @@ def test_ollama_answer_cut_off_at_the_token_limit_is_marked(monkeypatch):
 
     monkeypatch.setattr(requests, "post", lambda *a, **kw: OllamaResponse())
     assert LLM("ollama").complete("s", "p").truncated is True
+
+
+def test_only_groq_calls_have_a_cost():
+    assert LLM("mock", model="openai/gpt-oss-120b").complete("s", "p").cost_usd == 0

@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 import requests
 
-# USD per 1M tokens (input, output) from console.groq.com/docs/models, December 2026.
-# Any model that is not listed here is counted as free, including Ollama and mock.
+# Groq prices in USD per 1M tokens (input, output) from console.groq.com/docs/models, December 2026.
+# A Groq model that is not listed counts as free; Ollama and mock are always free.
 PRICES = {
     "openai/gpt-oss-120b": (0.33, 0.71),
     "openai/gpt-oss-20b": (0.17, 0.36),
@@ -62,7 +62,7 @@ class LLM:
             text, p_tok, c_tok, truncated = self._ollama(system, prompt, temperature, max_tokens)
         else:
             text, p_tok, c_tok = self._mock(system, prompt)
-        in_price, out_price = PRICES.get(self.model, (0.0, 0.0))
+        in_price, out_price = PRICES.get(self.model, (0.0, 0.0)) if self.provider == "groq" else (0.0, 0.0)
         return Completion(
             text=text.strip(),
             provider=self.provider,

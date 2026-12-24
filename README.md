@@ -138,4 +138,4 @@ every push.
 - Runs live in the API process. If it stops in the middle of a run, that run stays
   `running` in the history and is not resumed.
 - The API has no login or rate limit, so run it locally only.
-- Cost uses a small price table in `helix/llm.py`. Models that aren't in it count as $0.
+- Cost uses a small price table in `helix/llm.py`. Groq models that aren't in it count as $0.
