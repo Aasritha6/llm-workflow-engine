@@ -108,9 +108,9 @@ def test_too_many_custom_steps_are_refused():
     assert "at most" in page.error[0].value
 
 
-def test_limit_message_then_the_mock_model(monkeypatch):
+def test_over_the_limit_a_run_uses_the_mock_model(monkeypatch):
     class PretendRealModel(LLM):
-        def __init__(self, provider=None):
+        def __init__(self, provider=None, **kwargs):
             super().__init__("mock")
             self.provider = provider or "groq"
 
@@ -122,9 +122,9 @@ def test_limit_message_then_the_mock_model(monkeypatch):
     page = open_page()
     run_report(page)  # a report takes up to 5 model calls: 3 steps and one revision
     assert page.metric[0].value == "done"
+    assert page.session_state.workspace.llm.provider == "groq" and not page.warning
+    first_run = page.session_state.run_id
     run_report(page)
-    assert "your limit of 5" in page.warning[0].value
-    click(page, "Continue with the mock model")
-    run_report(page)
-    assert page.metric[0].value == "done"
-    assert any("mock model" in box.value for box in page.info)
+    assert "your limit of 5" in page.warning[0].value and "your own key" in page.warning[0].value
+    assert page.session_state.workspace.llm.provider == "mock"
+    assert page.session_state.run_id != first_run and page.metric[0].value == "done"

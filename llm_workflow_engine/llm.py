@@ -47,7 +47,9 @@ def _estimate_tokens(text: str) -> int:
 
 
 class LLM:
-    def __init__(self, provider: str | None = None, model: str | None = None, timeout: int = 120):
+    def __init__(self, provider: str | None = None, model: str | None = None, timeout: int = 120, api_key: str = ""):
+        """api_key is a visitor's own Groq key. Without it, GROQ_API_KEY is used."""
+        self.api_key = api_key
         self.provider = provider or os.getenv("LLM_PROVIDER") or ("groq" if os.getenv("GROQ_API_KEY") else "mock")
         self.timeout = timeout
         defaults = {"groq": "openai/gpt-oss-120b", "ollama": "llama3.1", "mock": "mock"}
@@ -77,7 +79,7 @@ class LLM:
         )
 
     def _groq(self, system, prompt, temperature, max_tokens):
-        key = os.getenv("GROQ_API_KEY")
+        key = self.api_key or os.getenv("GROQ_API_KEY")
         if not key:
             raise LLMError("GROQ_API_KEY is not set")
         body = {
@@ -99,6 +101,8 @@ class LLM:
             if attempt == 1 or wait_s > MAX_WAIT_S:
                 raise LLMError("Groq's request limit is reached. Try again later.")
             time.sleep(wait_s)
+        if resp.status_code == 401:
+            raise LLMError("Groq rejected the API key.")
         if resp.status_code != 200:
             raise LLMError(f"Groq {resp.status_code}: {resp.text[:200]}")
         data = resp.json()

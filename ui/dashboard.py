@@ -20,6 +20,7 @@ from llm_workflow_engine import limits, llm  # noqa: E402
 from llm_workflow_engine.templates import TEMPLATES  # noqa: E402
 from llm_workflow_engine.workflow import WorkflowError  # noqa: E402
 from llm_workflow_engine.workspace import RunIn, Workspace, build_steps, most_model_calls  # noqa: E402
+from ui.own_key import own_keys  # noqa: E402
 
 load_dotenv(".env")
 MAX_STEPS = 6
@@ -83,23 +84,26 @@ def show_run(run: dict) -> None:
                 st.caption("Sources: " + ", ".join(f"{x['source']} ({x['score']})" for x in s["sources"]))
 
 
-def use_mock_model() -> None:
-    st.session_state.workspace.use_model(llm.LLM("mock"))
-    st.session_state.pop("limit_message", None)
-
-
 # Each browser session gets its own workspace in memory. Nothing in it is saved.
 if "workspace" not in st.session_state:
     st.session_state.workspace = Workspace(llm.LLM())
 workspace: Workspace = st.session_state.workspace
 kb, store = workspace.kb, workspace.store
-mock = workspace.llm.provider == "mock"
 
 st.sidebar.title("LLM Workflow Engine")
-st.sidebar.caption(f"{workspace.llm.provider} · {workspace.llm.model}  \n{len(kb)} chunks indexed")
-if mock:
-    st.info("Demo mode: a mock model returns placeholder text. No real language model is called.")
+model_line = st.sidebar.empty()
 page = st.sidebar.radio("Page", ["Run", "History", "Agents", "Knowledge base"], label_visibility="collapsed")
+own_key = own_keys({"Groq": "https://console.groq.com/keys"})["Groq"]
+if workspace.llm.api_key != own_key:
+    workspace.use_model(llm.LLM("groq", api_key=own_key) if own_key else llm.LLM())
+    st.session_state.pop("limit_message", None)
+
+model_line.caption(f"{workspace.llm.provider} · {workspace.llm.model}  \n{len(kb)} chunks indexed")
+if st.session_state.get("limit_message"):
+    st.warning(f"{st.session_state.limit_message} Until then, runs use a mock model that returns placeholder text.")
+elif workspace.llm.provider == "mock":
+    st.info("Demo mode: a mock model returns placeholder text. No real language model is called. "
+            "Add your own key in the sidebar to use a real one.")
 
 # -- Run ----------------------------------------------------------------------
 if page == "Run":
@@ -128,18 +132,17 @@ if page == "Run":
             workspace.engine.new_run(name, steps)  # finds mistakes before the limit is used
             if len(steps) > MAX_STEPS or any(len(s.task) > MAX_TASK_CHARS for s in steps):
                 raise WorkflowError(f"use at most {MAX_STEPS} steps with {MAX_TASK_CHARS} characters each")
-            if not mock:
-                visitor = limits.visitor_id(st.context.headers)
-                st.session_state.limit_message = limits.LIMITS.take(visitor, cost=most_model_calls(steps))
-            if not st.session_state.get("limit_message"):
-                st.session_state.run_id = workspace.start_run(name, steps)
+            server_llm = llm.LLM()
+            if not own_key and server_llm.provider != "mock":
+                message = limits.LIMITS.take(limits.visitor_id(st.context.headers), cost=most_model_calls(steps))
+                st.session_state.limit_message = message
+                workspace.use_model(llm.LLM("mock") if message else server_llm)
+            st.session_state.run_id = workspace.start_run(name, steps)
+            st.rerun()  # shows the model in use and the limit message
         except ValidationError as exc:
             st.error("; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()))
         except WorkflowError as exc:
             st.error(str(exc))
-    if st.session_state.get("limit_message"):
-        st.warning(st.session_state.limit_message)
-        st.button("Continue with the mock model", on_click=use_mock_model)
 
     run_id = st.session_state.get("run_id")
     if run_id:
@@ -151,6 +154,8 @@ if page == "Run":
             if run["status"] != "running":
                 break
             time.sleep(1)
+        if run["status"] in ("failed", "partial") and not own_key:
+            st.info("If the free model is busy, you can add your own key in the sidebar and start again.")
 
 # -- History ------------------------------------------------------------------
 elif page == "History":
