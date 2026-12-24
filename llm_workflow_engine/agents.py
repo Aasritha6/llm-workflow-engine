@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from helix.llm import LLM, Completion
-from helix.rag import Hit, KnowledgeBase
+from llm_workflow_engine.llm import LLM, Completion
+from llm_workflow_engine.rag import Hit, KnowledgeBase
 
 
 @dataclass

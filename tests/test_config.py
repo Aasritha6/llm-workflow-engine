@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def run_in(folder, *args, **extra_env):
-    env = {k: v for k, v in os.environ.items() if k not in ("HELIX_NO_APP", "HELIX_DATA", "LLM_MODEL", "GROQ_API_KEY")}
+    env = {k: v for k, v in os.environ.items() if k not in ("WORKFLOW_NO_APP", "WORKFLOW_DATA", "LLM_MODEL", "GROQ_API_KEY")}
     env.update(PYTHONPATH=str(REPO), EMBEDDINGS="hash", **extra_env)
     done = subprocess.run([sys.executable, *args], cwd=folder, env=env, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
@@ -18,20 +18,20 @@ def run_in(folder, *args, **extra_env):
 
 
 def test_api_reads_dotenv(tmp_path):
-    (tmp_path / ".env").write_text("LLM_MODEL=model-from-dotenv\nHELIX_DATA=data-from-dotenv\n")
-    out = run_in(tmp_path, "-c", "import helix.api as api; print(api.DATA_DIR, api.app.state.engine.agents['writer'].llm.model)")
+    (tmp_path / ".env").write_text("LLM_MODEL=model-from-dotenv\nWORKFLOW_DATA=data-from-dotenv\n")
+    out = run_in(tmp_path, "-c", "import llm_workflow_engine.api as api; print(api.DATA_DIR, api.app.state.engine.agents['writer'].llm.model)")
     assert out.split() == ["data-from-dotenv", "model-from-dotenv"]
 
 
 def test_cli_reads_dotenv(tmp_path):
     (tmp_path / ".env").write_text("LLM_MODEL=model-from-dotenv\n")
-    out = run_in(tmp_path, "-m", "helix", "research_report", "topic=FAISS")
+    out = run_in(tmp_path, "-m", "llm_workflow_engine", "research_report", "topic=FAISS")
     assert "mock/model-from-dotenv" in out
 
 
 def test_real_environment_wins_over_dotenv(tmp_path):
     (tmp_path / ".env").write_text("LLM_MODEL=model-from-dotenv\n")
-    out = run_in(tmp_path, "-m", "helix", "research_report", "topic=FAISS", LLM_MODEL="model-from-shell")
+    out = run_in(tmp_path, "-m", "llm_workflow_engine", "research_report", "topic=FAISS", LLM_MODEL="model-from-shell")
     assert "mock/model-from-shell" in out
 
 

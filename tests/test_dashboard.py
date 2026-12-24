@@ -6,8 +6,8 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from helix.api import create_app
-from helix.llm import LLM
+from llm_workflow_engine.api import create_app
+from llm_workflow_engine.llm import LLM
 
 testing = pytest.importorskip("streamlit.testing.v1")
 DASHBOARD = str(Path(__file__).resolve().parent.parent / "ui" / "dashboard.py")
@@ -25,7 +25,7 @@ OPEN_REVIEW_AND_FAILED_STEP = {"steps": [
 @pytest.mark.parametrize("body, status", [(REPORT, "needs_review"), (OPEN_REVIEW_AND_FAILED_STEP, "partial")])
 def test_dashboard_warns_about_an_open_review(tmp_path, monkeypatch, body, status):
     monkeypatch.setenv("MOCK_VERDICT", "REVISE")
-    monkeypatch.setenv("HELIX_API", "http://testserver")
+    monkeypatch.setenv("WORKFLOW_API", "http://testserver")
     app = create_app(llm=LLM("mock"), data_dir=tmp_path, engine_kwargs={"backoff_s": 0})
     if status == "partial":
         app.state.engine.agents["researcher"].kb = "not a knowledge base"

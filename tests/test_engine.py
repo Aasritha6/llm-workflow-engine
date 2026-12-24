@@ -3,10 +3,10 @@ import time
 
 import pytest
 
-from helix.agents import Agent, AgentResult, build_agents, parse_verdict
-from helix.llm import LLM, Completion
-from helix.templates import build_feature, compare, research_report
-from helix.workflow import Engine, Step, WorkflowError, validate
+from llm_workflow_engine.agents import Agent, AgentResult, build_agents, parse_verdict
+from llm_workflow_engine.llm import LLM, Completion
+from llm_workflow_engine.templates import build_feature, compare, research_report
+from llm_workflow_engine.workflow import Engine, Step, WorkflowError, validate
 
 
 def fake_completion(text: str) -> Completion:

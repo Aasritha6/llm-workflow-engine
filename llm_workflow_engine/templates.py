@@ -1,7 +1,7 @@
 """Built-in workflows. Custom DAGs can also be posted to the API."""
 from __future__ import annotations
 
-from helix.workflow import Step
+from llm_workflow_engine.workflow import Step
 
 
 def research_report(topic: str) -> list[Step]:

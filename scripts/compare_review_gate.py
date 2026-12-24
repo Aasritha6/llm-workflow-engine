@@ -23,11 +23,11 @@ from dotenv import load_dotenv
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from helix.agents import build_agents  # noqa: E402
-from helix.llm import LLM  # noqa: E402
-from helix.rag import KnowledgeBase  # noqa: E402
-from helix.templates import research_report  # noqa: E402
-from helix.workflow import Engine  # noqa: E402
+from llm_workflow_engine.agents import build_agents  # noqa: E402
+from llm_workflow_engine.llm import LLM  # noqa: E402
+from llm_workflow_engine.rag import KnowledgeBase  # noqa: E402
+from llm_workflow_engine.templates import research_report  # noqa: E402
+from llm_workflow_engine.workflow import Engine  # noqa: E402
 
 TOPICS = {
     "how a basic RAG pipeline works": ["chunk", "overlap", "embed", "MiniLM", "384", "FAISS"],
