@@ -2,13 +2,22 @@
 
 A small Python engine that runs LLM steps as a dependency graph, with parallel branches, retries and a review step that can send work back.
 
-**Live demo:** https://llm-workflow-engine.onrender.com (on a free server, so the first load can take a minute)
+**[Live demo](https://llm-workflow-engine.onrender.com)** · [Portfolio](https://portfolio-coral-two-53.vercel.app)
 
-![tests](https://github.com/Aasritha6/llm-workflow-engine/actions/workflows/ci.yml/badge.svg)
+[![tests](https://github.com/Aasritha6/llm-workflow-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Aasritha6/llm-workflow-engine/actions/workflows/ci.yml)
 
-![Dashboard after a compare run with the mock model](docs/dashboard.png)
+![A research report run: three steps, one revision, and a warning that the last review did not pass](docs/dashboard.png)
 
-*The `compare` workflow with the mock model, which waits 1.5 s per call and returns placeholder text.*
+*The live demo with a real model (`openai/gpt-oss-120b` on Groq). The reviewer sent the draft back once and still did not
+pass it, so the run ends as `needs_review` instead of `done`.*
+
+## Try it in a minute
+
+The demo runs on a free server, so the first load can take a minute.
+
+1. Choose `research_report`, type "chunk size for RAG" and press Start.
+2. Open the draft and the review to see what each step wrote.
+3. Choose `compare` to see two research steps run at the same time.
 
 ## What it does
 
