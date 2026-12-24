@@ -24,13 +24,9 @@ from typing import Callable
 
 from helix.agents import Agent, AgentResult, parse_verdict
 
-_CLOCK_START = time.time() - time.monotonic()
-
-
-def now() -> float:
-    """Current time as a timestamp. It follows the monotonic clock, so a correction of
-    the system clock during a run can't distort the recorded durations."""
-    return _CLOCK_START + time.monotonic()
+def seconds_since(monotonic_start: float) -> float:
+    """Elapsed time by the monotonic clock, which ignores corrections of the system clock."""
+    return time.monotonic() - monotonic_start
 
 
 @dataclass
@@ -51,6 +47,7 @@ class StepRun:
     attempts: int = 0
     revisions: int = 0
     started_at: float | None = None
+    monotonic_start: float = 0.0  # started_at says when, this measures how long
     finished_at: float | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -78,13 +75,15 @@ class Run:
     workflow: str
     steps: dict[str, StepRun]
     status: str = "running"  # running | done | needs_review | partial | failed
-    started_at: float = field(default_factory=now)
+    started_at: float = field(default_factory=time.time)
+    monotonic_start: float = field(default_factory=time.monotonic)
     finished_at: float | None = None
 
     @property
     def duration_ms(self) -> float:
-        end = self.finished_at or now()
-        return (end - self.started_at) * 1000
+        if self.finished_at is None:
+            return seconds_since(self.monotonic_start) * 1000
+        return (self.finished_at - self.started_at) * 1000
 
     def totals(self) -> dict:
         runs = self.steps.values()
@@ -203,7 +202,8 @@ class Engine:
                         self.on_update(run, sr)
                     elif all(run.steps[w].status in finished for w in waits[step_id]):
                         sr.status = "running"
-                        sr.started_at = now()
+                        sr.started_at = time.time()
+                        sr.monotonic_start = time.monotonic()
                         pending.discard(step_id)
                         self.on_update(run, sr)
                         running[pool.submit(self._run_step, run, sr)] = step_id
@@ -221,7 +221,7 @@ class Engine:
             run.status = "needs_review"
         else:
             run.status = "partial" if "done" in statuses else "failed"
-        run.finished_at = now()
+        run.finished_at = run.started_at + seconds_since(run.monotonic_start)
         return run
 
     # -- one step ------------------------------------------------------------
@@ -237,7 +237,7 @@ class Engine:
             sr.status = "failed"
             sr.error = f"{type(exc).__name__}: {exc}"
         finally:
-            sr.finished_at = now()
+            sr.finished_at = sr.started_at + seconds_since(sr.monotonic_start)
             self.on_update(run, sr)
 
     def _call_with_retry(self, run: Run, sr: StepRun, feedback: dict[str, str] | None = None) -> AgentResult:

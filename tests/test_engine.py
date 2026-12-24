@@ -131,6 +131,17 @@ def test_durations_ignore_system_clock_changes(monkeypatch):
     assert run.steps["x"].duration_ms < 1000
 
 
+def test_start_times_are_right_after_the_computer_slept(monkeypatch):
+    # the monotonic clock stops during sleep, so afterwards the system clock is hours ahead of it
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 8 * 3600)
+    engine = engine_with({"a": SlowAgent(delay=0)})
+    run = engine.execute(engine.new_run("t", [Step("x", "a", "x")]))
+    assert run.started_at == pytest.approx(time.time(), abs=5)
+    assert run.steps["x"].started_at == pytest.approx(time.time(), abs=5)
+    assert run.duration_ms < 1000
+
+
 def test_step_receives_only_its_dependencies_outputs():
     engine = engine_with({"a": SlowAgent(delay=0)})
     steps = [Step("x", "a", "x"), Step("y", "a", "y"), Step("z", "a", "z", ["x"])]
