@@ -131,6 +131,8 @@ every push.
   the only decision a model makes is the reviewer's verdict.
 - A review with a missing or unusual verdict, or one cut off at the token limit, ends as
   `needs_review` without a revision. A draft that was cut off is not marked.
+- If a review fails after its retries, or the revision does, the run ends as `partial` and
+  steps waiting for that review still run, using the latest draft.
 - A step can have only one reviewer, and a step can't sit between a draft and its review.
   Both are rejected when the run is submitted.
 - Runs live in the API process. If it stops in the middle of a run, that run stays

@@ -65,7 +65,7 @@ def show_run(run: dict) -> None:
     cols[3].metric("Tokens", f"{t.get('prompt_tokens', 0) + t.get('completion_tokens', 0):,}")
     cols[4].metric("Cost", f"${t.get('cost_usd', 0):.4f}")
 
-    if run["status"] == "needs_review":
+    if any(s["status"] == "needs_review" for s in run["steps"]):
         st.warning("The last review did not end in a clear pass. Read it before using this output.")
 
     st.graphviz_chart(dag_dot(run["steps"]), use_container_width=False)
