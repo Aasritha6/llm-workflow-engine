@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from helix.agents import build_agents
@@ -125,7 +125,7 @@ def create_app(llm: LLM | None = None, data_dir: Path = DATA_DIR, engine_kwargs:
         return kb.sources()
 
     @app.get("/kb/search")
-    def kb_search(q: str, k: int = 4):
+    def kb_search(q: str, k: int = Query(4, ge=1)):
         return [h.__dict__ for h in kb.search(q, k=k)]
 
     return app

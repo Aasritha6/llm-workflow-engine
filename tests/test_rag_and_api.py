@@ -152,6 +152,11 @@ def test_missing_template_params(tmp_path):
     assert resp.status_code == 422
 
 
+def test_search_rejects_a_result_count_below_one(tmp_path):
+    c = TestClient(client(tmp_path).app, raise_server_exceptions=False)
+    assert c.get("/kb/search", params={"q": "FAISS", "k": 0}).status_code == 422
+
+
 def test_knowledge_base_endpoints(tmp_path):
     c = client(tmp_path)
     assert c.post("/kb/documents", json={"source": "notes", "text": "Helix retries failed steps with exponential backoff."}).json()["chunks"] == 1
